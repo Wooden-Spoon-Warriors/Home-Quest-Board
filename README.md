@@ -11,8 +11,15 @@ A shared family organiser with a rustic medieval guild-hall aesthetic.
 - Bank & Market
 - The Adventures
 
-## Current stage
-The initial Flutter app shell includes the timber-and-parchment theme, Guild Hall dashboard and navigation placeholders for all six feature areas.
+## Development status
+The Flutter app shell and timber-and-parchment visual design are in place. The first shared-backend database migration is in `supabase/migrations/`.
+
+The migration defines family membership, child profiles, shared events, quests, XP, separate personal and guild gold accounts, the gold ledger, market rewards and purchases, meal plans, shopping items, adventures and checklists. It also applies row-level security and adds transactional database functions for family setup, quest completion and reward redemption.
+
+**The current APK is still a visual shell.** Supabase authentication, app-to-database connectivity, Google Calendar sync, notifications and working feature screens have not yet been implemented.
+
+## Set up the shared database
+Follow [Supabase setup instructions](supabase/SETUP.md). Do not put a service-role key in the app or repository.
 
 ## Planned infrastructure
 - Supabase authentication and shared family database
@@ -20,8 +27,6 @@ The initial Flutter app shell includes the timber-and-parchment theme, Guild Hal
 - App notifications and Google Calendar reminders
 - Offline-first changes with later synchronisation
 - Android APK builds through GitHub Actions
-
-No backend, account system, calendar connection or persistent data is connected yet.
 
 ## Build locally
 Install Flutter stable, then run:
