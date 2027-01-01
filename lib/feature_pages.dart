@@ -1,0 +1,300 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
+
+class SectionPage extends StatefulWidget {
+  final GuildSection section;
+  const SectionPage({super.key, required this.section});
+  @override
+  State<SectionPage> createState() => _SectionPageState();
+}
+
+class _SectionPageState extends State<SectionPage> {
+  final client = Supabase.instance.client;
+  String? familyId;
+  bool loading = true;
+  String? error;
+  List<Map<String, dynamic>> rows = [];
+  RealtimeChannel? channel;
+
+  String get name => widget.section.title;
+  bool get chronicle => name == 'The Chronicle';
+  bool get kitchen => name == 'The Kitchen';
+  bool get heirlooms => name == 'The Heirlooms';
+  bool get adventures => name == 'The Adventures';
+  bool get supported => chronicle || kitchen || heirlooms || adventures;
+
+  @override
+  void initState() { super.initState(); load(); }
+  @override
+  void dispose() { if (channel != null) client.removeChannel(channel!); super.dispose(); }
+
+  Future<void> load() async {
+    if (mounted) setState(() { loading = true; error = null; });
+    try {
+      final user = client.auth.currentUser;
+      if (user == null) throw Exception('You are signed out.');
+      final membership = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
+      final id = membership['family_id'].toString();
+      final table = chronicle ? 'family_events' : kitchen ? 'meal_plans' : heirlooms ? 'child_profiles' : adventures ? 'adventures' : '';
+      List<Map<String, dynamic>> data = [];
+      if (table.isNotEmpty) {
+        final query = client.from(table).select().eq('family_id', id);
+        if (chronicle) data = await query.order('starts_at');
+        else if (kitchen) data = await query.order('meal_date');
+        else data = await query.order('created_at');
+      }
+      if (!mounted) return;
+      setState(() { familyId = id; rows = data; loading = false; });
+      subscribe(id);
+    } catch (e) {
+      if (mounted) setState(() { error = e.toString(); loading = false; });
+    }
+  }
+
+  void subscribe(String id) {
+    if (!chronicle && !kitchen && !adventures && !heirlooms) return;
+    if (channel != null) client.removeChannel(channel!);
+    var next = client.channel('family-section-$name-$id');
+    if (chronicle) {
+      next = next.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'family_events', callback: (_) { if (mounted) load(); });
+    } else if (kitchen) {
+      next = next
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'meal_plans', callback: (_) { if (mounted) load(); })
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'shopping_items', callback: (_) { if (mounted) setState(() {}); });
+    } else if (adventures) {
+      next = next
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); })
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventure_checklist_items', callback: (_) { if (mounted) setState(() {}); });
+    } else if (heirlooms) {
+      next = next.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'child_profiles', callback: (_) { if (mounted) load(); });
+    }
+    channel = next.subscribe();
+  }
+
+  Future<Map<String, String>?> form(String title, List<String> fields, [Map<String, String> initial = const {}]) async {
+    final controllers = {for (final f in fields) f: TextEditingController(text: initial[f] ?? '')};
+    final result = await showDialog<Map<String, String>>(context: context, builder: (d) => AlertDialog(
+      backgroundColor: paper,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero, side: BorderSide(color: brass, width: 2)),
+      title: Text(title, style: const TextStyle(color: ink, fontWeight: FontWeight.bold)),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final f in fields) Padding(padding: const EdgeInsets.only(bottom: 9), child: TextField(
+          controller: controllers[f], maxLines: f == 'Notes' ? 3 : 1,
+          decoration: InputDecoration(labelText: f))),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('CANCEL')),
+        ElevatedButton(style: guildButtonStyle, onPressed: () {
+          final values = {for (final f in fields) f: controllers[f]!.text.trim()};
+          if (values[fields.first]!.isNotEmpty) Navigator.pop(d, values);
+        }, child: const Text('SAVE')),
+      ],
+    ));
+    for (final c in controllers.values) { c.dispose(); }
+    return result;
+  }
+
+  Future<bool> confirmDelete(String title) async => await showDialog<bool>(context: context, builder: (d) => AlertDialog(
+    backgroundColor: paper, title: const Text('Delete entry?', style: TextStyle(color: ink)),
+    content: Text('Delete "$title"?', style: const TextStyle(color: ink)),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('KEEP')),
+      TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('DELETE')),
+    ],
+  )) ?? false;
+
+  void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
+
+  Future<void> remove(String table, Map<String, dynamic> row, String title) async {
+    if (!await confirmDelete(title)) return;
+    try { await client.from(table).delete().eq('id', row['id']); await load(); }
+    catch (e) { message('Could not delete: $e'); }
+  }
+
+  Future<void> saveEvent([Map<String, dynamic>? row]) async {
+    final fields = ['Title', 'Date (YYYY-MM-DD)', 'Person', 'Category', 'Location', 'Notes'];
+    final initial = {
+      'Title': row?['title']?.toString() ?? '',
+      'Date (YYYY-MM-DD)': row?['starts_at']?.toString().substring(0, 10) ?? '',
+      'Person': row?['person']?.toString() ?? 'Everyone',
+      'Category': row?['category']?.toString() ?? 'other',
+      'Location': row?['location']?.toString() ?? '',
+      'Notes': row?['notes']?.toString() ?? '',
+    };
+    final v = await form(row == null ? 'Add family event' : 'Edit family event', fields, initial);
+    if (v == null) return;
+    try {
+      final date = DateTime.parse(v['Date (YYYY-MM-DD)']!);
+      final data = {
+        'family_id': familyId, 'title': v['Title'],
+        'starts_at': DateTime(date.year, date.month, date.day).toIso8601String(),
+        'ends_at': DateTime(date.year, date.month, date.day, 23, 59).toIso8601String(),
+        'all_day': true, 'person': v['Person'], 'category': v['Category'],
+        'location': v['Location'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id,
+      };
+      if (row == null) await client.from('family_events').insert(data);
+      else { data.remove('created_by'); await client.from('family_events').update(data).eq('id', row['id']); }
+      await load();
+    } catch (e) { message('Could not save event: $e'); }
+  }
+
+  Future<void> saveMeal([Map<String, dynamic>? row]) async {
+    const fields = ['Meal', 'Date (YYYY-MM-DD)', 'Notes'];
+    final initial = {'Meal': row?['meal_name']?.toString() ?? '', 'Date (YYYY-MM-DD)': row?['meal_date']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
+    final v = await form(row == null ? 'Plan a meal' : 'Edit meal', fields, initial);
+    if (v == null) return;
+    try {
+      final date = DateTime.parse(v['Date (YYYY-MM-DD)']!);
+      final data = {'family_id': familyId, 'meal_name': v['Meal'], 'meal_date': date.toIso8601String().substring(0, 10), 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
+      if (row == null) await client.from('meal_plans').insert(data);
+      else { data.remove('created_by'); await client.from('meal_plans').update(data).eq('id', row['id']); }
+      await load();
+    } catch (e) { message('Could not save meal: $e'); }
+  }
+
+  Future<void> saveChild([Map<String, dynamic>? row]) async {
+    const fields = ['Name', 'Date of birth (YYYY-MM-DD)', 'Notes'];
+    final initial = {'Name': row?['name']?.toString() ?? '', 'Date of birth (YYYY-MM-DD)': row?['date_of_birth']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
+    final v = await form(row == null ? 'Add child profile' : 'Edit child profile', fields, initial);
+    if (v == null) return;
+    try {
+      final dob = v['Date of birth (YYYY-MM-DD)']!;
+      final data = {'family_id': familyId, 'name': v['Name'], 'date_of_birth': dob.isEmpty ? null : DateTime.parse(dob).toIso8601String().substring(0, 10), 'notes': v['Notes']};
+      if (row == null) await client.from('child_profiles').insert(data);
+      else await client.from('child_profiles').update(data).eq('id', row['id']);
+      await load();
+    } catch (e) { message('Could not save profile: $e'); }
+  }
+
+  Future<void> saveAdventure([Map<String, dynamic>? row]) async {
+    const fields = ['Title', 'Type (idea, day out, holiday, birthday)', 'Start date (YYYY-MM-DD)', 'End date (YYYY-MM-DD)', 'Location', 'Estimated cost (£)', 'Booking link', 'Notes'];
+    final initial = {
+      'Title': row?['title']?.toString() ?? '',
+      'Type (idea, day out, holiday, birthday)': row?['adventure_type']?.toString() ?? 'idea',
+      'Start date (YYYY-MM-DD)': row?['starts_on']?.toString() ?? '',
+      'End date (YYYY-MM-DD)': row?['ends_on']?.toString() ?? '',
+      'Location': row?['location']?.toString() ?? '',
+      'Estimated cost (£)': row?['estimated_cost']?.toString() ?? '',
+      'Booking link': row?['booking_url']?.toString() ?? '',
+      'Notes': row?['notes']?.toString() ?? '',
+    };
+    final v = await form(row == null ? 'Plan an adventure' : 'Edit adventure', fields, initial);
+    if (v == null) return;
+    try {
+      String? date(String s) => s.isEmpty ? null : DateTime.parse(s).toIso8601String().substring(0, 10);
+      final cost = v['Estimated cost (£)']!.isEmpty ? null : double.parse(v['Estimated cost (£)']!);
+      final data = {'family_id': familyId, 'title': v['Title'], 'adventure_type': v[fields[1]], 'starts_on': date(v[fields[2]]!), 'ends_on': date(v[fields[3]]!), 'location': v['Location'], 'estimated_cost': cost, 'booking_url': v['Booking link'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
+      if (row == null) await client.from('adventures').insert(data);
+      else { data.remove('created_by'); await client.from('adventures').update(data).eq('id', row['id']); }
+      await load();
+    } catch (e) { message('Could not save adventure: $e'); }
+  }
+
+  Future<void> addShopping() async {
+    final v = await form('Add shopping item', const ['Item', 'Quantity']);
+    if (v == null) return;
+    try {
+      await client.from('shopping_items').insert({'family_id': familyId, 'name': v['Item'], 'quantity': v['Quantity'], 'created_by': client.auth.currentUser!.id});
+      if (mounted) setState(() {});
+    } catch (e) { message('Could not add item: $e'); }
+  }
+
+  Future<void> addChecklist(String adventureId) async {
+    final v = await form('Add preparation task', const ['Task']);
+    if (v == null) return;
+    try { await client.from('adventure_checklist_items').insert({'adventure_id': adventureId, 'title': v['Task']}); if (mounted) setState(() {}); }
+    catch (e) { message('Could not add task: $e'); }
+  }
+
+  Widget card(String title, String subtitle, String detail, VoidCallback edit, VoidCallback delete) => Padding(
+    padding: const EdgeInsets.only(bottom: 9),
+    child: ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: Text(title, style: const TextStyle(color: ink, fontSize: 17, fontWeight: FontWeight.bold))),
+        IconButton(onPressed: edit, icon: const Icon(Icons.edit, color: timber)),
+        IconButton(onPressed: delete, icon: const Icon(Icons.delete_outline, color: timber)),
+      ]),
+      if (subtitle.isNotEmpty) Text(subtitle, style: const TextStyle(color: timber, fontWeight: FontWeight.bold)),
+      if (detail.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 5), child: Text(detail, style: const TextStyle(color: ink))),
+    ])),
+  );
+
+  Widget chronicleView() => Column(children: [
+    for (final r in rows) card(r['title'].toString(), (r['starts_at']?.toString().substring(0, 10) ?? '') + ' • ' + r['person'].toString() + ' • ' + r['category'].toString(), [r['location'], r['notes']].where((x) => x != null && x.toString().isNotEmpty).join('\n'), () => saveEvent(r), () => remove('family_events', r, r['title'].toString())),
+    if (rows.isEmpty) const ParchmentPanel(child: Text('No family events yet. Add appointments, school dates and plans.', style: TextStyle(color: ink))),
+  ]);
+
+  Widget kitchenView() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    const Text('MEAL PLAN', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+    for (final r in rows) card(r['meal_name'].toString(), r['meal_date'].toString(), r['notes']?.toString() ?? '', () => saveMeal(r), () => remove('meal_plans', r, r['meal_name'].toString())),
+    if (rows.isEmpty) const ParchmentPanel(child: Text('No meals planned yet.', style: TextStyle(color: ink))),
+    const SizedBox(height: 12),
+    const Text('SHOPPING LIST', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+    FutureBuilder<List<Map<String, dynamic>>>(future: client.from('shopping_items').select().eq('family_id', familyId ?? '').order('created_at'), builder: (context, snap) {
+      if (snap.hasError) return ParchmentPanel(child: Text(snap.error.toString(), style: const TextStyle(color: ink)));
+      final items = snap.data ?? [];
+      return Column(children: [
+        for (final item in items) ParchmentPanel(child: Row(children: [
+          Checkbox(value: item['checked'] == true, activeColor: forest, onChanged: (v) async { await client.from('shopping_items').update({'checked': v}).eq('id', item['id']); if (mounted) setState(() {}); }),
+          Expanded(child: Text(item['name'].toString() + ' ' + (item['quantity'] ?? '').toString(), style: TextStyle(color: ink, decoration: item['checked'] == true ? TextDecoration.lineThrough : null))),
+          IconButton(onPressed: () => remove('shopping_items', item, item['name'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
+        ])),
+        if (items.isEmpty) const ParchmentPanel(child: Text('Shopping list is empty.', style: TextStyle(color: ink))),
+        TextButton.icon(onPressed: addShopping, icon: const Icon(Icons.add, color: forest), label: const Text('ADD ITEM', style: TextStyle(color: forest))),
+      ]);
+    }),
+  ]);
+
+  Widget heirloomsView() => Column(children: [
+    for (final r in rows) card(r['name'].toString(), r['date_of_birth'] == null ? 'Date of birth not added' : 'Born ' + r['date_of_birth'].toString(), r['notes']?.toString() ?? '', () => saveChild(r), () => remove('child_profiles', r, r['name'].toString())),
+    if (rows.isEmpty) const ParchmentPanel(child: Text('Add Imogen and Thomas to start their family profiles.', style: TextStyle(color: ink))),
+  ]);
+
+  Widget adventuresView() => Column(children: [
+    for (final r in rows) ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      card(r['title'].toString(), r['adventure_type'].toString() + ' • ' + (r['starts_on']?.toString() ?? 'Date to decide'), [r['location'], r['estimated_cost'] == null ? '' : 'Estimated cost: £' + r['estimated_cost'].toString(), r['booking_url'], r['notes']].where((x) => x != null && x.toString().isNotEmpty).join('\n'), () => saveAdventure(r), () => remove('adventures', r, r['title'].toString())),
+      FutureBuilder<List<Map<String, dynamic>>>(future: client.from('adventure_checklist_items').select().eq('adventure_id', r['id']).order('sort_order'), builder: (context, snap) {
+        final tasks = snap.data ?? [];
+        return Column(children: [
+          for (final t in tasks) Row(children: [
+            Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async { await client.from('adventure_checklist_items').update({'checked': v}).eq('id', t['id']); if (mounted) setState(() {}); }),
+            Expanded(child: Text(t['title'].toString(), style: const TextStyle(color: ink))),
+            IconButton(onPressed: () => remove('adventure_checklist_items', t, t['title'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
+          ]),
+          TextButton.icon(onPressed: () => addChecklist(r['id'].toString()), icon: const Icon(Icons.add, color: forest), label: const Text('ADD PREPARATION TASK', style: TextStyle(color: forest))),
+        ]);
+      }),
+    ])),
+    if (rows.isEmpty) const ParchmentPanel(child: Text('Save holiday ideas, days out, birthdays and special occasions here.', style: TextStyle(color: ink))),
+  ]);
+
+  Widget comingSoon() => ParchmentPanel(child: Column(children: [
+    Icon(widget.section.icon, color: timber, size: 44),
+    const SizedBox(height: 10),
+    Text(name.toUpperCase(), style: const TextStyle(color: ink, fontSize: 22, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 8),
+    Text(widget.section.description, textAlign: TextAlign.center, style: const TextStyle(color: ink)),
+    const SizedBox(height: 12),
+    const Text('This section is in the next build stage.', style: TextStyle(color: timber, fontStyle: FontStyle.italic)),
+  ]));
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(backgroundColor: timber, foregroundColor: paper, title: Text(name), actions: [IconButton(onPressed: load, icon: const Icon(Icons.refresh), tooltip: 'Refresh')]),
+    floatingActionButton: supported ? FloatingActionButton(backgroundColor: forest, foregroundColor: paper, onPressed: loading ? null : () {
+      if (chronicle) saveEvent();
+      if (kitchen) saveMeal();
+      if (heirlooms) saveChild();
+      if (adventures) saveAdventure();
+    }, child: const Icon(Icons.add)) : null,
+    body: GuildBackdrop(child: loading ? const Center(child: CircularProgressIndicator(color: brass)) : error != null
+      ? Center(child: Padding(padding: const EdgeInsets.all(16), child: ParchmentPanel(child: Text(error!, style: const TextStyle(color: ink)))))
+      : RefreshIndicator(color: forest, onRefresh: load, child: ListView(padding: const EdgeInsets.all(12), children: [
+          TimberPlaque(child: Row(children: [Icon(widget.section.icon, color: brass, size: 28), const SizedBox(width: 10), Expanded(child: Text(widget.section.description, style: const TextStyle(color: paper)))])),
+          const SizedBox(height: 12),
+          if (chronicle) chronicleView() else if (kitchen) kitchenView() else if (heirlooms) heirloomsView() else if (adventures) adventuresView() else comingSoon(),
+          const SizedBox(height: 80),
+        ]))),
+  );
+}

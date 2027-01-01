@@ -8,11 +8,12 @@ on:
     branches: [main]
     paths:
       - 'lib/**'
+      - 'supabase/migrations/**'
       - 'pubspec.yaml'
       - '.github/workflows/android-apk.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -61,3 +62,14 @@ jobs:
           name: family-guild-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
+      - name: Publish direct APK download
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: family-guild-build-${{ github.run_number }}
+          name: Family Guild build ${{ github.run_number }}
+          body: |
+            Automatically built Android APK for The Family Guild.
+            Download the APK asset below and install it on your Android device.
+          files: build/app/outputs/flutter-apk/app-release.apk
+          fail_on_unmatched_files: true
