@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;\nimport 'quest_bank_pages.dart';
+import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
+import 'quest_bank_pages.dart';
 
 class SectionPage extends StatefulWidget {
   final GuildSection section;
@@ -280,7 +281,9 @@ class _SectionPageState extends State<SectionPage> {
   ]));
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    if (name == 'The Quest Board' || name == 'Bank & Market') return QuestBankPage(section: widget.section);
+    return Scaffold(
     appBar: AppBar(backgroundColor: timber, foregroundColor: paper, title: Text(name), actions: [IconButton(onPressed: load, icon: const Icon(Icons.refresh), tooltip: 'Refresh')]),
     floatingActionButton: supported ? FloatingActionButton(backgroundColor: forest, foregroundColor: paper, onPressed: loading ? null : () {
       if (chronicle) saveEvent();
@@ -296,5 +299,6 @@ class _SectionPageState extends State<SectionPage> {
           if (chronicle) chronicleView() else if (kitchen) kitchenView() else if (heirlooms) heirloomsView() else if (adventures) adventuresView() else comingSoon(),
           const SizedBox(height: 80),
         ]))),
-  );
+    );
+  }
 }
