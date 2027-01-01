@@ -115,13 +115,13 @@ jobs:
           p = Path("android/app/build.gradle.kts")
           s = p.read_text()
           if 'import java.util.Properties' not in s:
-              s = 'import java.util.Properties\\n' + s
+              s = 'import java.util.Properties\n' + s
           if 'val signingProperties = Properties()' not in s:
               import re
-              match = re.search(r'plugins\\s*\\{[\\s\\S]*?\\n\\}', s)
+              match = re.search(r'plugins\s*\{[\s\S]*?\n\}', s)
               if not match:
                   raise SystemExit("Could not locate Gradle plugins block")
-              declarations = '\\nval signingProperties = Properties()\\nval signingFile = rootProject.file("key.properties")\\nif (signingFile.exists()) signingProperties.load(signingFile.inputStream())\\n'
+              declarations = '\nval signingProperties = Properties()\nval signingFile = rootProject.file("key.properties")\nif (signingFile.exists()) signingProperties.load(signingFile.inputStream())\n'
               s = s[:match.end()] + declarations + s[match.end():]
           if 'signingConfigs {' not in s:
               s = s.replace('    buildTypes {', '''    signingConfigs {
@@ -134,7 +134,7 @@ jobs:
       }
 
       buildTypes {''', 1)
-              s = s.replace('            isMinifyEnabled = false', '            signingConfig = signingConfigs.getByName("release")\\n            isMinifyEnabled = false', 1)
+              s = s.replace('            isMinifyEnabled = false', '            signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false', 1)
           p.write_text(s)
           PY
       - name: Install dependencies
