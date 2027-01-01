@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'feature_pages.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
 const paper = Color(0xFFF2E4C3), ink = Color(0xFF392719), brass = Color(0xFFB18A4E);
@@ -469,26 +470,6 @@ class _GuildHallPageState extends State<GuildHallPage> {
       const Center(child: Text('A HOME FOR YOUR NEXT ADVENTURE', style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.5))),
     ],
   )));
-}
-
-class SectionPage extends StatelessWidget {
-  final GuildSection section;
-  const SectionPage({super.key, required this.section});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(backgroundColor: timber, foregroundColor: paper,
-      title: Text(section.title, style: const TextStyle(fontWeight: FontWeight.bold))),
-    body: GuildBackdrop(child: Center(child: Padding(padding: const EdgeInsets.all(16),
-      child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(section.icon, size: 48, color: timber), const SizedBox(height: 12),
-        Text(section.title.toUpperCase(), textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 24, color: ink, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        Text(section.description, textAlign: TextAlign.center, style: const TextStyle(color: ink, height: 1.5)),
-        const SizedBox(height: 16),
-        const Text('This section is being built.', style: TextStyle(color: timber, fontStyle: FontStyle.italic)),
-      ]))))),
-  );
 }
 
 class ConfigurationPage extends StatelessWidget {
