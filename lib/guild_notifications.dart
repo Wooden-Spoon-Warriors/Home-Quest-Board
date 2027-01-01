@@ -85,6 +85,17 @@ class GuildNotifications {
 
   Future<void> syncEvents(List<Map<String, dynamic>> events) async {
     await initialise();
+    final activeIds = events
+        .map((event) => event['id']?.toString())
+        .whereType<String>()
+        .toSet();
+    final pending = await _plugin.pendingNotificationRequests();
+    for (final request in pending) {
+      final eventId = request.payload;
+      if (eventId != null && !activeIds.contains(eventId)) {
+        await _plugin.cancel(request.id);
+      }
+    }
     for (final event in events) {
       await scheduleEvent(event);
     }
