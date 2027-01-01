@@ -293,9 +293,10 @@ returns void
 language plpgsql security definer
 set search_path = public
 as $$
-declare q public.quests%rowtype;
-declare target_account uuid;
-declare recipient uuid;
+declare
+  q public.quests%rowtype;
+  target_account uuid;
+  recipient uuid;
 begin
   select * into q from public.quests where id = quest_id_input for update;
   if q.id is null then raise exception 'Quest not found'; end if;
@@ -335,9 +336,10 @@ returns uuid
 language plpgsql security definer
 set search_path = public
 as $$
-declare reward public.market_rewards%rowtype;
-declare target_account uuid;
-declare purchase uuid;
+declare
+  reward public.market_rewards%rowtype;
+  target_account uuid;
+  purchase uuid;
 begin
   if account_type_input not in ('personal','guild') then raise exception 'Invalid account type'; end if;
   select * into reward from public.market_rewards where id = reward_id_input for update;
@@ -358,7 +360,8 @@ begin
     select id into target_account from public.gold_accounts
       where family_id = reward.family_id and owner_user_id = auth.uid() and account_type = 'personal' for update;
   end if;
-  if (select balance from public.gold_accounts where id = target_account) < reward.price then
+  if target_account is null then raise exception 'Gold account not found'; end if;
+  if coalesce((select balance from public.gold_accounts where id = target_account), 0) < reward.price then
     raise exception 'Not enough gold';
   end if;
 
