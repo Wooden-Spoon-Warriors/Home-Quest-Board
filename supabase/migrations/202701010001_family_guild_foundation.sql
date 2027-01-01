@@ -244,51 +244,51 @@ create policy "members manage adventure checklist" on public.adventure_checklist
   with check (exists (select 1 from public.adventures a where a.id = adventure_id and public.is_family_member(a.family_id)));
 
 -- Realtime is used by both phones to see shared changes promptly.
-do $ begin
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'family_events') then
     alter publication supabase_realtime add table public.family_events;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'quests') then
     alter publication supabase_realtime add table public.quests;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'gold_accounts') then
     alter publication supabase_realtime add table public.gold_accounts;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'gold_ledger') then
     alter publication supabase_realtime add table public.gold_ledger;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'market_rewards') then
     alter publication supabase_realtime add table public.market_rewards;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'market_purchases') then
     alter publication supabase_realtime add table public.market_purchases;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'meal_plans') then
     alter publication supabase_realtime add table public.meal_plans;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'shopping_items') then
     alter publication supabase_realtime add table public.shopping_items;
   end if;
-end $;
-do $ begin
+end $$;
+do $$ begin
   if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'adventures') then
     alter publication supabase_realtime add table public.adventures;
   end if;
-end $;
+end $$;
 
 
 -- XP belongs to each family member and is never spendable.
