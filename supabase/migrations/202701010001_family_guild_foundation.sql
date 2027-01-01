@@ -236,3 +236,146 @@ alter publication supabase_realtime add table public.market_purchases;
 alter publication supabase_realtime add table public.meal_plans;
 alter publication supabase_realtime add table public.shopping_items;
 alter publication supabase_realtime add table public.adventures;
+
+
+-- XP belongs to each family member and is never spendable.
+alter table public.family_members
+  add column if not exists lifetime_xp integer not null default 0 check (lifetime_xp >= 0);
+
+-- Family creation and joining must go through these functions so users cannot
+-- add themselves to a family merely by guessing its UUID.
+drop policy if exists "users join as themselves" on public.family_members;
+
+create or replace function public.create_family(family_name text, member_name text)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare new_family uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  insert into public.families(name, created_by)
+    values (coalesce(nullif(trim(family_name), ''), 'The Family Guild'), auth.uid())
+    returning id into new_family;
+  insert into public.family_members(family_id, user_id, display_name, role)
+    values (new_family, auth.uid(), coalesce(nullif(trim(member_name), ''), 'Parent'), 'parent');
+  insert into public.gold_accounts(family_id, owner_user_id, account_type)
+    values (new_family, auth.uid(), 'personal');
+  insert into public.gold_accounts(family_id, owner_user_id, account_type)
+    values (new_family, null, 'guild');
+  return new_family;
+end;
+$$;
+
+create or replace function public.join_family(invite_code_input text, member_name text)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare target_family uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  select id into target_family from public.families
+    where invite_code = upper(trim(invite_code_input));
+  if target_family is null then raise exception 'That invite code was not recognised'; end if;
+  insert into public.family_members(family_id, user_id, display_name, role)
+    values (target_family, auth.uid(), coalesce(nullif(trim(member_name), ''), 'Parent'), 'parent')
+    on conflict (family_id, user_id) do nothing;
+  insert into public.gold_accounts(family_id, owner_user_id, account_type)
+    values (target_family, auth.uid(), 'personal')
+    on conflict do nothing;
+  return target_family;
+end;
+$$;
+
+create or replace function public.complete_quest(quest_id_input uuid)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+declare q public.quests%rowtype;
+declare target_account uuid;
+declare recipient uuid;
+begin
+  select * into q from public.quests where id = quest_id_input for update;
+  if q.id is null then raise exception 'Quest not found'; end if;
+  if not public.is_family_member(q.family_id) then raise exception 'Not a member of this family'; end if;
+  if q.status <> 'open' then raise exception 'This quest is no longer open'; end if;
+  recipient := coalesce(q.assigned_to, auth.uid());
+  if recipient <> auth.uid() and not public.is_family_parent(q.family_id) then
+    raise exception 'Only the assigned member or a parent can complete this quest';
+  end if;
+
+  update public.quests set status = 'completed', completed_at = now()
+    where id = q.id;
+  update public.family_members
+    set lifetime_xp = lifetime_xp + q.xp_reward
+    where family_id = q.family_id and user_id = recipient;
+
+  if q.gold_destination = 'guild' then
+    select id into target_account from public.gold_accounts
+      where family_id = q.family_id and account_type = 'guild' for update;
+  else
+    insert into public.gold_accounts(family_id, owner_user_id, account_type)
+      values (q.family_id, recipient, 'personal') on conflict do nothing;
+    select id into target_account from public.gold_accounts
+      where family_id = q.family_id and owner_user_id = recipient and account_type = 'personal' for update;
+  end if;
+
+  if q.gold_reward > 0 then
+    update public.gold_accounts set balance = balance + q.gold_reward where id = target_account;
+    insert into public.gold_ledger(family_id, account_id, amount, entry_type, description, related_id, created_by)
+      values (q.family_id, target_account, q.gold_reward, 'quest_reward', q.title, q.id, auth.uid());
+  end if;
+end;
+$$;
+
+create or replace function public.redeem_market_reward(reward_id_input uuid, account_type_input text default 'personal')
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare reward public.market_rewards%rowtype;
+declare target_account uuid;
+declare purchase uuid;
+begin
+  if account_type_input not in ('personal','guild') then raise exception 'Invalid account type'; end if;
+  select * into reward from public.market_rewards where id = reward_id_input for update;
+  if reward.id is null or not public.is_family_member(reward.family_id) then
+    raise exception 'Reward not found';
+  end if;
+  if not reward.available or (reward.expires_at is not null and reward.expires_at <= now()) then
+    raise exception 'This reward is unavailable';
+  end if;
+  if reward.stock is not null and reward.stock < 1 then raise exception 'Out of stock'; end if;
+
+  if account_type_input = 'guild' then
+    select id into target_account from public.gold_accounts
+      where family_id = reward.family_id and account_type = 'guild' for update;
+  else
+    insert into public.gold_accounts(family_id, owner_user_id, account_type)
+      values (reward.family_id, auth.uid(), 'personal') on conflict do nothing;
+    select id into target_account from public.gold_accounts
+      where family_id = reward.family_id and owner_user_id = auth.uid() and account_type = 'personal' for update;
+  end if;
+  if (select balance from public.gold_accounts where id = target_account) < reward.price then
+    raise exception 'Not enough gold';
+  end if;
+
+  update public.gold_accounts set balance = balance - reward.price where id = target_account;
+  if reward.stock is not null then
+    update public.market_rewards set stock = stock - 1 where id = reward.id;
+  end if;
+  insert into public.market_purchases(family_id, reward_id, buyer_id, account_id, price_paid)
+    values (reward.family_id, reward.id, auth.uid(), target_account, reward.price)
+    returning id into purchase;
+  insert into public.gold_ledger(family_id, account_id, amount, entry_type, description, related_id, created_by)
+    values (reward.family_id, target_account, -reward.price, 'market_purchase', reward.title, purchase, auth.uid());
+  return purchase;
+end;
+$$;
+
+grant execute on function public.create_family(text, text) to authenticated;
+grant execute on function public.join_family(text, text) to authenticated;
+grant execute on function public.complete_quest(uuid) to authenticated;
+grant execute on function public.redeem_market_reward(uuid, text) to authenticated;
