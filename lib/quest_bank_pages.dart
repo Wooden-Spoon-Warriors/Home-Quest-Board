@@ -108,7 +108,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
                 },
                 child:InputDecorator(
                   decoration:InputDecoration(
-                    labelText:f.replaceAll(RegExp(r'\\s*\\([^)]*\\)'), ''),
+                    labelText:f.replaceAll(RegExp(r'\s*\([^)]*\)'), ''),
                     suffixIcon:Row(mainAxisSize:MainAxisSize.min,children:[
                       if(dates[f]!=null)IconButton(
                         tooltip:'Clear date',icon:const Icon(Icons.clear,color:timber),
