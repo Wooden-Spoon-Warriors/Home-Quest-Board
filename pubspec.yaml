@@ -1,13 +1,16 @@
 name: family_guild
 description: The Family Guild - a shared family organiser.
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.1.0+2
 environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
   supabase_flutter: ^2.8.4
+  flutter_local_notifications: ^18.0.1
+  flutter_timezone: ^4.1.1
+  timezone: ^0.10.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
