@@ -306,10 +306,10 @@ class _ChroniclePageState extends State<ChroniclePage> {
               TimberPlaque(child: Column(children: [
                 const Text('THE CHRONICLE', style: TextStyle(color: paper, fontSize: 21, fontWeight: FontWeight.bold, letterSpacing: 1)),
                 const SizedBox(height: 5),
-                Text(weekLabel, style: const TextStyle(color: parchment, fontSize: 12)),
+                Text(weekLabel, style: TextStyle(color: parchment, fontSize: 12)),
                 Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                   IconButton(onPressed: () => setState(() => selectedDay = selectedDay.subtract(const Duration(days: 7))), icon: const Icon(Icons.chevron_left, color: paper)),
-                  TextButton(onPressed: () => setState(() => selectedDay = _day(DateTime.now())), child: const Text('TODAY', style: TextStyle(color: parchment, fontWeight: FontWeight.bold))),
+                  TextButton(onPressed: () => setState(() => selectedDay = _day(DateTime.now())), child: Text('TODAY', style: TextStyle(color: parchment, fontWeight: FontWeight.bold))),
                   IconButton(onPressed: () => setState(() => selectedDay = selectedDay.add(const Duration(days: 7))), icon: const Icon(Icons.chevron_right, color: paper)),
                 ]),
               ])),
@@ -343,7 +343,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(child: Text(_date(selectedDay).toUpperCase(), style: const TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1))),
-                Text(visible.length.toString() + (visible.length == 1 ? ' EVENT' : ' EVENTS'), style: const TextStyle(color: parchment, fontSize: 11)),
+                Text(visible.length.toString() + (visible.length == 1 ? ' EVENT' : ' EVENTS'), style: TextStyle(color: parchment, fontSize: 11)),
               ]),
               const SizedBox(height: 8),
               if (visible.isEmpty) const ParchmentPanel(child: Text('Nothing planned for this day. Add an appointment, school event or family plan.', style: TextStyle(color: ink)))
