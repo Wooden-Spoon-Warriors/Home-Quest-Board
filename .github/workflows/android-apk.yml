@@ -47,7 +47,7 @@ jobs:
           missing = [permission for permission in permissions
                      if permission.split('"')[1] not in content]
           if missing:
-              content = content.replace("<application", "\\n".join(missing) + "\\n    <application", 1)
+              content = content.replace("<application", "\n".join(missing) + "\n    <application", 1)
           receivers = """
                   <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
                   <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
@@ -60,7 +60,7 @@ jobs:
                   </receiver>
           """
           if "ScheduledNotificationReceiver" not in content:
-              content = content.replace("</application>", receivers + "\\n    </application>", 1)
+              content = content.replace("</application>", receivers + "\n    </application>", 1)
           manifest.write_text(content)
 
           gradle_kts = Path("android/app/build.gradle.kts")
@@ -71,11 +71,11 @@ jobs:
               if "isCoreLibraryDesugaringEnabled = true" not in text:
                   text = text.replace(
                       "compileOptions {",
-                      "compileOptions {\\n        isCoreLibraryDesugaringEnabled = true",
+                      "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
                       1,
                   )
               if "desugar_jdk_libs" not in text:
-                  text += '\\ndependencies {\\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\\n}\\n'
+                  text += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
               path.write_text(text)
           elif gradle_groovy.exists():
               path = gradle_groovy
@@ -83,11 +83,11 @@ jobs:
               if "coreLibraryDesugaringEnabled true" not in text:
                   text = text.replace(
                       "compileOptions {",
-                      "compileOptions {\\n        coreLibraryDesugaringEnabled true",
+                      "compileOptions {\n        coreLibraryDesugaringEnabled true",
                       1,
                   )
               if "desugar_jdk_libs" not in text:
-                  text += "\\ndependencies {\\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\\n}\\n"
+                  text += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
               path.write_text(text)
           else:
               raise SystemExit("Could not find generated Android app Gradle file")
