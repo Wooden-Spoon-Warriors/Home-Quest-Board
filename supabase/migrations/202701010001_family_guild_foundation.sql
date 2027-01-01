@@ -444,6 +444,27 @@ grant execute on function public.join_family(text, text) to authenticated;
 grant execute on function public.complete_quest(uuid) to authenticated;
 grant execute on function public.redeem_market_reward(uuid, text) to authenticated;
 
+-- Supabase table privileges are separate from row-level security policies.
+-- These grants let authenticated clients access the tables; RLS still controls
+-- which rows each family member can read or change.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table
+  public.families,
+  public.family_members,
+  public.child_profiles,
+  public.family_events,
+  public.quests,
+  public.gold_accounts,
+  public.gold_ledger,
+  public.market_rewards,
+  public.market_purchases,
+  public.meal_plans,
+  public.shopping_items,
+  public.adventures,
+  public.adventure_checklist_items
+to authenticated;
+
+
 
 -- Restrict writes that must go through transactional RPCs.
 drop policy if exists "members manage quests" on public.quests;

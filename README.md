@@ -21,6 +21,19 @@ The migration defines family membership, child profiles, shared events, quests, 
 ## Set up the shared database
 Follow [Supabase setup instructions](supabase/SETUP.md). Do not put a service-role key in the app or repository.
 
+
+## Password recovery email template
+The Android app uses an in-app recovery-code flow so users do not have to follow a web link that opens on the phone's browser. In the Supabase dashboard, open **Authentication → Email Templates → Reset Password** and set the message body to include the one-time token itself:
+
+```html
+<h2>Reset your Family Guild password</h2>
+<p>Enter this recovery code in the Family Guild app:</p>
+<h1>{{ .Token }}</h1>
+<p>If you did not request this, you can ignore this email.</p>
+```
+
+Keep the Supabase recovery email subject as **Reset your password** or similar. The app asks for this code and your new password, then updates the account directly.
+
 ## Planned infrastructure
 - Supabase authentication and shared family database
 - Google Calendar two-way sync, with personal calendars used for busy-only availability

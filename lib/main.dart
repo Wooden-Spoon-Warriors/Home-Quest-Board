@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
@@ -80,7 +81,7 @@ class _FamilyGateState extends State<FamilyGate> {
       if (snapshot.connectionState == ConnectionState.waiting) return const LoadingPage();
       if (snapshot.hasError) return MessagePage(
         title: 'THE GUILD GATE IS CLOSED',
-        message: 'You are signed in, but the family database could not be reached. Check that the database migration has been applied.',
+        message: 'Family database error: ' + snapshot.error.toString(),
         actionText: 'Sign out', onAction: () => Supabase.instance.client.auth.signOut());
       if (snapshot.data == null || snapshot.data!.isEmpty) {
         return FamilySetupPage(onFamilyReady: () => setState(_load));
@@ -97,7 +98,7 @@ class SignInPage extends StatefulWidget {
 }
 class _SignInPageState extends State<SignInPage> {
   final _email = TextEditingController(), _password = TextEditingController();
-  bool _creating = false, _busy = false;
+  bool _creating = false, _busy = false, _showPassword = false;
   String? _error, _notice;
   Future<void> _submit() async {
     if (_email.text.trim().isEmpty || _password.text.length < 6) {
@@ -113,8 +114,8 @@ class _SignInPageState extends State<SignInPage> {
       }
     } on AuthException catch (e) {
       if (mounted) setState(() => _error = e.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Could not connect. Check your internet connection and try again.');
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Connection failed (${e.runtimeType}): $e');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   @override
@@ -131,7 +132,27 @@ class _SignInPageState extends State<SignInPage> {
       const SizedBox(height: 14),
       TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email address')),
       const SizedBox(height: 10),
-      TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
+      TextField(
+        controller: _password,
+        obscureText: !_showPassword,
+        decoration: InputDecoration(
+          labelText: 'Password',
+          suffixIcon: IconButton(
+            tooltip: _showPassword ? 'Hide password' : 'Show password',
+            icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, color: timber),
+            onPressed: () => setState(() => _showPassword = !_showPassword),
+          ),
+        ),
+      ),
+      if (!_creating)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: _busy ? null : () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => const ForgotPasswordPage())),
+            child: const Text('Forgot password?', style: TextStyle(color: forest)),
+          ),
+        ),
       if (_error != null) ErrorNote(_error!),
       if (_notice != null) NoticeText(_notice!),
       const SizedBox(height: 14),
@@ -144,6 +165,122 @@ class _SignInPageState extends State<SignInPage> {
           style: const TextStyle(color: forest))),
     ])),
   ))));
+}
+
+class ForgotPasswordPage extends StatefulWidget {
+  const ForgotPasswordPage({super.key});
+  @override
+  State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
+}
+
+class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
+  final _email = TextEditingController();
+  final _code = TextEditingController();
+  final _newPassword = TextEditingController();
+  bool _codeSent = false, _busy = false, _showPassword = false;
+  String? _error, _notice;
+
+  Future<void> _sendCode() async {
+    if (_email.text.trim().isEmpty) {
+      setState(() => _error = 'Enter your account email address.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      await Supabase.instance.client.auth.resetPasswordForEmail(_email.text.trim());
+      if (mounted) setState(() {
+        _codeSent = true;
+        _notice = 'A password reset email has been sent. Check your inbox and spam folder.';
+      });
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not send reset email: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _updatePassword() async {
+    if (_code.text.trim().length < 6 || _newPassword.text.length < 6) {
+      setState(() => _error = 'Enter the email recovery code and a new password of at least 6 characters.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      await Supabase.instance.client.auth.verifyOTP(
+        type: OtpType.recovery,
+        email: _email.text.trim(),
+        token: _code.text.trim(),
+      );
+      await Supabase.instance.client.auth.updateUser(
+        UserAttributes(password: _newPassword.text),
+      );
+      if (mounted) {
+        setState(() => _notice = 'Your password has been changed. You can now sign in with your new password.');
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) Navigator.pop(context);
+        });
+      }
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not update password: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  void dispose() {
+    _email.dispose(); _code.dispose(); _newPassword.dispose(); super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(backgroundColor: timber, foregroundColor: paper,
+      title: const Text('RECOVER YOUR ACCOUNT')),
+    body: GuildBackdrop(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(18),
+      child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.key, size: 42, color: timber),
+        const SizedBox(height: 10),
+        const Text('FORGOTTEN YOUR PASSWORD?',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        const Text('Enter your account email and we will send you a recovery email.',
+          textAlign: TextAlign.center, style: TextStyle(color: ink)),
+        const SizedBox(height: 14),
+        TextField(controller: _email, enabled: !_codeSent,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(labelText: 'Email address')),
+        if (_codeSent) ...[
+          const SizedBox(height: 10),
+          TextField(controller: _code, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Email recovery code')),
+          const SizedBox(height: 10),
+          TextField(controller: _newPassword, obscureText: !_showPassword,
+            decoration: InputDecoration(
+              labelText: 'New password',
+              suffixIcon: IconButton(
+                tooltip: _showPassword ? 'Hide password' : 'Show password',
+                icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, color: timber),
+                onPressed: () => setState(() => _showPassword = !_showPassword),
+              ),
+            )),
+        ],
+        if (_error != null) ErrorNote(_error!),
+        if (_notice != null) NoticeText(_notice!),
+        const SizedBox(height: 14),
+        SizedBox(width: double.infinity, child: ElevatedButton(
+          style: guildButtonStyle,
+          onPressed: _busy ? null : (_codeSent ? _updatePassword : _sendCode),
+          child: Text(_busy ? 'PLEASE WAIT…' : (_codeSent ? 'CHANGE PASSWORD' : 'SEND RESET EMAIL')),
+        )),
+        if (_codeSent)
+          TextButton(onPressed: _busy ? null : () => setState(() {
+            _codeSent = false; _code.clear(); _newPassword.clear(); _error = null; _notice = null;
+          }), child: const Text('Use a different email address', style: TextStyle(color: forest))),
+      ])),
+    ))),
+  );
 }
 
 class FamilySetupPage extends StatefulWidget {
@@ -170,8 +307,8 @@ class _FamilySetupPageState extends State<FamilySetupPage> {
           'family_name': _family.text.trim(), 'member_name': _name.text.trim()});
       }
       widget.onFamilyReady();
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Could not complete setup. Check the invite code and confirm the Supabase migration has been run.');
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Setup failed (${e.runtimeType}): $e');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   @override
@@ -208,8 +345,34 @@ class _FamilySetupPageState extends State<FamilySetupPage> {
   ))));
 }
 
-class GuildHallPage extends StatelessWidget {
+class GuildHallPage extends StatefulWidget {
   const GuildHallPage({super.key});
+  @override
+  State<GuildHallPage> createState() => _GuildHallPageState();
+}
+
+class _GuildHallPageState extends State<GuildHallPage> {
+  late Future<Map<String, dynamic>> _guildDetails;
+
+  @override
+  void initState() {
+    super.initState();
+    _guildDetails = _loadGuildDetails();
+  }
+
+  Future<Map<String, dynamic>> _loadGuildDetails() async {
+    final client = Supabase.instance.client;
+    final userId = client.auth.currentUser!.id;
+    final membership = await client.from('family_members')
+        .select('family_id')
+        .eq('user_id', userId)
+        .single();
+    return await client.from('families')
+        .select('name, invite_code')
+        .eq('id', membership['family_id'])
+        .single();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: ListView(
     padding: const EdgeInsets.all(12),
@@ -220,6 +383,53 @@ class GuildHallPage extends StatelessWidget {
           style: TextStyle(color: paper, fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 1)),
         Text('TOGETHER, THROUGH EVERY ADVENTURE', style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.1)),
       ])),
+      const SizedBox(height: 12),
+      FutureBuilder<Map<String, dynamic>>(
+        future: _guildDetails,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return ParchmentPanel(child: Text(
+              'Guild details could not be loaded: ${snapshot.error}',
+              style: const TextStyle(color: ink)));
+          }
+          if (!snapshot.hasData) {
+            return const ParchmentPanel(child: Center(
+              child: CircularProgressIndicator(color: forest)));
+          }
+          final guild = snapshot.data!;
+          final code = guild['invite_code']?.toString() ?? '';
+          return ParchmentPanel(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(guild['name']?.toString() ?? 'YOUR GUILD',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              const Text('YOUR FAMILY INVITE CODE',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: timber, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              SelectableText(code,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: ink, fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 3)),
+              const SizedBox(height: 8),
+              ElevatedButton.icon(
+                style: guildButtonStyle,
+                onPressed: code.isEmpty ? null : () {
+                  Clipboard.setData(ClipboardData(text: code));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Invite code copied')));
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('COPY INVITE CODE')),
+              const Text('Give this code to your wife. She should create her own account, then choose “I already have an invite code” to join your family.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ink, fontSize: 12, height: 1.4)),
+            ],
+          ));
+        },
+      ),
+      const SizedBox(height: 12),
       const SizedBox(height: 12),
       ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
         Center(child: Text('GUILD HALL', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: ink, letterSpacing: 1))),
