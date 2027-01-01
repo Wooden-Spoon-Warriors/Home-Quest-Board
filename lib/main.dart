@@ -98,7 +98,7 @@ class SignInPage extends StatefulWidget {
 }
 class _SignInPageState extends State<SignInPage> {
   final _email = TextEditingController(), _password = TextEditingController();
-  bool _creating = false, _busy = false;
+  bool _creating = false, _busy = false, _showPassword = false;
   String? _error, _notice;
   Future<void> _submit() async {
     if (_email.text.trim().isEmpty || _password.text.length < 6) {
@@ -132,7 +132,27 @@ class _SignInPageState extends State<SignInPage> {
       const SizedBox(height: 14),
       TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email address')),
       const SizedBox(height: 10),
-      TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
+      TextField(
+        controller: _password,
+        obscureText: !_showPassword,
+        decoration: InputDecoration(
+          labelText: 'Password',
+          suffixIcon: IconButton(
+            tooltip: _showPassword ? 'Hide password' : 'Show password',
+            icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, color: timber),
+            onPressed: () => setState(() => _showPassword = !_showPassword),
+          ),
+        ),
+      ),
+      if (!_creating)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: _busy ? null : () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => const ForgotPasswordPage())),
+            child: const Text('Forgot password?', style: TextStyle(color: forest)),
+          ),
+        ),
       if (_error != null) ErrorNote(_error!),
       if (_notice != null) NoticeText(_notice!),
       const SizedBox(height: 14),
@@ -145,6 +165,122 @@ class _SignInPageState extends State<SignInPage> {
           style: const TextStyle(color: forest))),
     ])),
   ))));
+}
+
+class ForgotPasswordPage extends StatefulWidget {
+  const ForgotPasswordPage({super.key});
+  @override
+  State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
+}
+
+class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
+  final _email = TextEditingController();
+  final _code = TextEditingController();
+  final _newPassword = TextEditingController();
+  bool _codeSent = false, _busy = false, _showPassword = false;
+  String? _error, _notice;
+
+  Future<void> _sendCode() async {
+    if (_email.text.trim().isEmpty) {
+      setState(() => _error = 'Enter your account email address.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      await Supabase.instance.client.auth.resetPasswordForEmail(_email.text.trim());
+      if (mounted) setState(() {
+        _codeSent = true;
+        _notice = 'A password reset email has been sent. Check your inbox and spam folder.';
+      });
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not send reset email: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _updatePassword() async {
+    if (_code.text.trim().length < 6 || _newPassword.text.length < 6) {
+      setState(() => _error = 'Enter the email recovery code and a new password of at least 6 characters.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      await Supabase.instance.client.auth.verifyOTP(
+        type: OtpType.recovery,
+        email: _email.text.trim(),
+        token: _code.text.trim(),
+      );
+      await Supabase.instance.client.auth.updateUser(
+        UserAttributes(password: _newPassword.text),
+      );
+      if (mounted) {
+        setState(() => _notice = 'Your password has been changed. You can now sign in with your new password.');
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) Navigator.pop(context);
+        });
+      }
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not update password: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  void dispose() {
+    _email.dispose(); _code.dispose(); _newPassword.dispose(); super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(backgroundColor: timber, foregroundColor: paper,
+      title: const Text('RECOVER YOUR ACCOUNT')),
+    body: GuildBackdrop(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(18),
+      child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.key, size: 42, color: timber),
+        const SizedBox(height: 10),
+        const Text('FORGOTTEN YOUR PASSWORD?',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        const Text('Enter your account email and we will send you a recovery email.',
+          textAlign: TextAlign.center, style: TextStyle(color: ink)),
+        const SizedBox(height: 14),
+        TextField(controller: _email, enabled: !_codeSent,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(labelText: 'Email address')),
+        if (_codeSent) ...[
+          const SizedBox(height: 10),
+          TextField(controller: _code, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Email recovery code')),
+          const SizedBox(height: 10),
+          TextField(controller: _newPassword, obscureText: !_showPassword,
+            decoration: InputDecoration(
+              labelText: 'New password',
+              suffixIcon: IconButton(
+                tooltip: _showPassword ? 'Hide password' : 'Show password',
+                icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility, color: timber),
+                onPressed: () => setState(() => _showPassword = !_showPassword),
+              ),
+            )),
+        ],
+        if (_error != null) ErrorNote(_error!),
+        if (_notice != null) NoticeText(_notice!),
+        const SizedBox(height: 14),
+        SizedBox(width: double.infinity, child: ElevatedButton(
+          style: guildButtonStyle,
+          onPressed: _busy ? null : (_codeSent ? _updatePassword : _sendCode),
+          child: Text(_busy ? 'PLEASE WAIT…' : (_codeSent ? 'CHANGE PASSWORD' : 'SEND RESET EMAIL')),
+        )),
+        if (_codeSent)
+          TextButton(onPressed: _busy ? null : () => setState(() {
+            _codeSent = false; _code.clear(); _newPassword.clear(); _error = null; _notice = null;
+          }), child: const Text('Use a different email address', style: TextStyle(color: forest))),
+      ])),
+    ))),
+  );
 }
 
 class FamilySetupPage extends StatefulWidget {
