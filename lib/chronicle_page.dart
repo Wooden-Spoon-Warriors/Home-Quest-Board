@@ -363,18 +363,26 @@ class _ChroniclePageState extends State<ChroniclePage> {
               ])),
               const SizedBox(height: 10),
               _monthCalendar(),
-              const SizedBox(height: 10),
-              Row(children: [
+              const SizedBox(height: 18),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(child: DropdownButtonFormField<String>(
                   value: personFilter,
-                  decoration: const InputDecoration(labelText: 'Person', contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                  decoration: const InputDecoration(
+                    labelText: 'Person',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                  ),
                   items: const ['All','Mum','Dad','Imogen','Thomas'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
                   onChanged: (v) { if (v != null) setState(() => personFilter = v); },
                 )),
                 const SizedBox(width: 8),
                 Expanded(child: DropdownButtonFormField<String>(
                   value: categoryFilter,
-                  decoration: const InputDecoration(labelText: 'Category', contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                  ),
                   items: const [
                     DropdownMenuItem(value: 'all', child: Text('All categories')),
                     DropdownMenuItem(value: 'appointment', child: Text('Appointments')),
