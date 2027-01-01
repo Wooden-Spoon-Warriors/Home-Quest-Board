@@ -445,22 +445,39 @@ class _GuildHallPageState extends State<GuildHallPage> {
       TimberPlaque(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('CHOOSE YOUR DESTINATION', style: TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1)),
         const SizedBox(height: 8),
-        ...sections.map((section) => Padding(padding: const EdgeInsets.only(bottom: 7),
-          child: InkWell(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SectionPage(section: section))),
-            child: Container(
-              decoration: BoxDecoration(color: const Color(0xFF654329), border: Border.all(color: brass, width: 1.3)),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-              child: Row(children: [
-                Icon(section.icon, color: parchment, size: 25), const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(section.title, style: const TextStyle(color: paper, fontWeight: FontWeight.bold, fontSize: 16)),
-                  Text(section.subtitle, style: const TextStyle(color: parchment, fontSize: 11)),
-                ])),
-                const Icon(Icons.chevron_right, color: brass),
-              ]),
+        ...sections.map((section) => Padding(
+          padding: const EdgeInsets.only(bottom: 7),
+          child: Material(
+            color: const Color(0xFF654329),
+            child: InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SectionPage(section: section),
+                ),
+              ),
+              child: Ink(
+                decoration: BoxDecoration(
+                  border: Border.all(color: brass, width: 1.3),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                child: Row(children: [
+                  Icon(section.icon, color: parchment, size: 25),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(section.title, style: const TextStyle(
+                        color: paper, fontWeight: FontWeight.bold, fontSize: 16)),
+                      Text(section.subtitle, style: const TextStyle(
+                        color: parchment, fontSize: 11)),
+                    ],
+                  )),
+                  const Icon(Icons.open_in_new, color: brass, size: 19),
+                ]),
+              ),
             ),
-          ))),
+          ),
+        )),
       ])),
       const SizedBox(height: 12),
       Center(child: TextButton.icon(
