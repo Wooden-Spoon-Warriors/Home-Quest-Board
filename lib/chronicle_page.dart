@@ -16,6 +16,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
   bool loading = true;
   String? error;
   DateTime selectedDay = _day(DateTime.now());
+  DateTime displayedMonth = DateTime(DateTime.now().year, DateTime.now().month);
   String personFilter = 'All';
   String categoryFilter = 'all';
   RealtimeChannel? channel;
@@ -227,26 +228,71 @@ class _ChroniclePageState extends State<ChroniclePage> {
 
   void _message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
 
-  Widget _weekDays() {
+  Widget _monthCalendar() {
     final today = _day(DateTime.now());
-    return SizedBox(height: 76, child: Row(children: List.generate(7, (i) {
-      final d = weekStart.add(Duration(days: i));
-      final selected = _day(d) == selectedDay;
-      final count = events.where((e) => _onDay(e, d)).length;
-      return Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2), child: InkWell(
-        onTap: () => setState(() => selectedDay = d),
-        child: Container(
-          decoration: BoxDecoration(color: selected ? forest : paper, border: Border.all(color: _day(d) == today ? brass : timber, width: _day(d) == today ? 2 : 1)),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text(_days[i], style: TextStyle(color: selected ? paper : timber, fontSize: 11, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            Text(d.day.toString(), style: TextStyle(color: selected ? paper : ink, fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 3),
-            Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: count == 0 ? Colors.transparent : selected ? brass : forest)),
-          ]),
-        ),
-      )));
-    })));
+    final first = DateTime(displayedMonth.year, displayedMonth.month, 1);
+    final gridStart = first.subtract(Duration(days: first.weekday - 1));
+    return ParchmentPanel(child: Column(children: [
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        IconButton(onPressed: () => setState(() {
+          displayedMonth = DateTime(displayedMonth.year, displayedMonth.month - 1);
+          selectedDay = DateTime(displayedMonth.year, displayedMonth.month, 1);
+        }), icon: const Icon(Icons.chevron_left, color: forest)),
+        Text(_months[displayedMonth.month - 1].toUpperCase() + ' ' + displayedMonth.year.toString(),
+          style: const TextStyle(color: ink, fontWeight: FontWeight.bold, letterSpacing: 1)),
+        IconButton(onPressed: () => setState(() {
+          displayedMonth = DateTime(displayedMonth.year, displayedMonth.month + 1);
+          selectedDay = DateTime(displayedMonth.year, displayedMonth.month, 1);
+        }), icon: const Icon(Icons.chevron_right, color: forest)),
+      ]),
+      Row(children: [
+        for (final day in _days) Expanded(child: Center(child: Text(day,
+          style: const TextStyle(color: timber, fontSize: 11, fontWeight: FontWeight.bold)))),
+      ]),
+      const SizedBox(height: 5),
+      GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: 42,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 7, mainAxisSpacing: 3, crossAxisSpacing: 3, childAspectRatio: 0.95),
+        itemBuilder: (context, index) {
+          final date = gridStart.add(Duration(days: index));
+          final day = _day(date);
+          final isSelected = day == selectedDay;
+          final isToday = day == today;
+          final inMonth = date.month == displayedMonth.month;
+          final count = events.where((e) => _onDay(e, day)).length;
+          return InkWell(
+            onTap: () => setState(() => selectedDay = day),
+            child: Container(
+              decoration: BoxDecoration(
+                color: isSelected ? forest : (inMonth ? paper : paper.withOpacity(0.45)),
+                border: Border.all(color: isToday ? brass : timber, width: isToday ? 2 : 0.6)),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text(date.day.toString(), style: TextStyle(
+                  color: isSelected ? paper : (inMonth ? ink : timber.withOpacity(0.55)),
+                  fontSize: 14, fontWeight: isSelected || isToday ? FontWeight.bold : FontWeight.normal)),
+                const SizedBox(height: 2),
+                if (count > 0) Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(color: isSelected ? brass : forest, borderRadius: BorderRadius.circular(8)),
+                  child: Text(count > 9 ? '9+' : count.toString(),
+                    style: TextStyle(color: isSelected ? ink : paper, fontSize: 9, fontWeight: FontWeight.bold)),
+                ) else const SizedBox(height: 11),
+              ]),
+            ),
+          );
+        },
+      ),
+      const SizedBox(height: 7),
+      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        TextButton(onPressed: () => setState(() {
+          displayedMonth = DateTime(today.year, today.month);
+          selectedDay = today;
+        }), child: const Text('TODAY', style: TextStyle(color: forest, fontWeight: FontWeight.bold))),
+      ]),
+    ]));
   }
 
   Widget _eventCard(Map<String, dynamic> e) {
@@ -306,15 +352,11 @@ class _ChroniclePageState extends State<ChroniclePage> {
               TimberPlaque(child: Column(children: [
                 const Text('THE CHRONICLE', style: TextStyle(color: paper, fontSize: 21, fontWeight: FontWeight.bold, letterSpacing: 1)),
                 const SizedBox(height: 5),
-                Text(weekLabel, style: TextStyle(color: parchment, fontSize: 12)),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  IconButton(onPressed: () => setState(() => selectedDay = selectedDay.subtract(const Duration(days: 7))), icon: const Icon(Icons.chevron_left, color: paper)),
-                  TextButton(onPressed: () => setState(() => selectedDay = _day(DateTime.now())), child: Text('TODAY', style: TextStyle(color: parchment, fontWeight: FontWeight.bold))),
-                  IconButton(onPressed: () => setState(() => selectedDay = selectedDay.add(const Duration(days: 7))), icon: const Icon(Icons.chevron_right, color: paper)),
-                ]),
+                Text('SELECT A DATE TO VIEW OR ADD EVENTS', style: TextStyle(color: parchment, fontSize: 11)),
+
               ])),
               const SizedBox(height: 10),
-              _weekDays(),
+              _monthCalendar(),
               const SizedBox(height: 10),
               Row(children: [
                 Expanded(child: DropdownButtonFormField<String>(
