@@ -80,7 +80,7 @@ class _FamilyGateState extends State<FamilyGate> {
       if (snapshot.connectionState == ConnectionState.waiting) return const LoadingPage();
       if (snapshot.hasError) return MessagePage(
         title: 'THE GUILD GATE IS CLOSED',
-        message: 'You are signed in, but the family database could not be reached. Check that the database migration has been applied.',
+        message: 'Family database error: ' + snapshot.error.toString(),
         actionText: 'Sign out', onAction: () => Supabase.instance.client.auth.signOut());
       if (snapshot.data == null || snapshot.data!.isEmpty) {
         return FamilySetupPage(onFamilyReady: () => setState(_load));
