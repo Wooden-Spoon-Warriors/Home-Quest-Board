@@ -99,7 +99,7 @@ class _SectionPageState extends State<SectionPage> {
     final controllers = {for (final f in fields) f: TextEditingController(text: initial[f] ?? '')};
     final dates = <String, DateTime?>{
       for (final f in fields)
-        if (_isDateField(f)) f: DateTime.tryParse(initial[f] ?? ''),
+        if (_isDateField(f)) f: DateTime.tryParse(initial[f] ?? '') ?? (f == 'Date' ? DateTime.now() : null),
     };
     final result = await showDialog<Map<String, String>>(context: context, builder: (d) => StatefulBuilder(
       builder: (d, refresh) => AlertDialog(
@@ -110,26 +110,26 @@ class _SectionPageState extends State<SectionPage> {
           for (final f in fields) Padding(
             padding: const EdgeInsets.only(bottom: 9),
             child: _isDateField(f)
-              ? TextField(
-                  readOnly: true,
-                  controller: TextEditingController(text: _displayDate(dates[f])),
-                  decoration: InputDecoration(
-                    labelText: f.replaceAll(RegExp(r'\\s*\\([^)]*\\)'), ''),
-                    hintText: 'Choose date',
-                    suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (dates[f] != null) IconButton(
-                        tooltip: 'Clear date',
-                        icon: const Icon(Icons.clear, color: timber),
-                        onPressed: () => refresh(() => dates[f] = null),
-                      ),
-                      const Icon(Icons.calendar_month, color: forest),
-                      const SizedBox(width: 12),
-                    ]),
-                  ),
+              ? InkWell(
                   onTap: () async {
                     final picked = await _chooseFormDate(dates[f] ?? DateTime.now());
                     if (picked != null) refresh(() => dates[f] = DateTime(picked.year, picked.month, picked.day));
                   },
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: f.replaceAll(RegExp(r'\s*\([^)]*\)'), ''),
+                      suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (dates[f] != null) IconButton(
+                          tooltip: 'Clear date',
+                          icon: const Icon(Icons.clear, color: timber),
+                          onPressed: () => refresh(() => dates[f] = null),
+                        ),
+                        const Icon(Icons.calendar_month, color: forest),
+                        const SizedBox(width: 12),
+                      ]),
+                    ),
+                    child: Text(_displayDate(dates[f]), style: const TextStyle(color: ink)),
+                  ),
                 )
               : TextField(
                   controller: controllers[f],
