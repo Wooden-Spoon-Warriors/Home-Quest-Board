@@ -92,6 +92,46 @@ jobs:
           else:
               raise SystemExit("Could not find generated Android app Gradle file")
           PY
+      - name: Configure permanent Android release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Release signing secrets are not configured; using temporary runner signing for this build."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/family-guild-release.jks
+          cat > android/key.properties <<EOF
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=family-guild-release.jks
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          s = p.read_text()
+          if 'import java.util.Properties' not in s:
+              s = 'import java.util.Properties\\n\\n' + s
+          if 'val signingProperties = Properties()' not in s:
+              s = s.replace('plugins {', 'val signingProperties = Properties()\\nval signingFile = rootProject.file("key.properties")\\nif (signingFile.exists()) signingProperties.load(signingFile.inputStream())\\n\\nplugins {', 1)
+          if 'signingConfigs {' not in s:
+              s = s.replace('    buildTypes {', '''    signingConfigs {
+          create("release") {
+              keyAlias = signingProperties["keyAlias"] as String?
+              keyPassword = signingProperties["keyPassword"] as String?
+              storeFile = signingProperties["storeFile"]?.let { file("family-guild-release.jks") }
+              storePassword = signingProperties["storePassword"] as String?
+          }
+      }
+
+      buildTypes {''', 1)
+              s = s.replace('            isMinifyEnabled = false', '            signingConfig = signingConfigs.getByName("release")\\n            isMinifyEnabled = false', 1)
+          p.write_text(s)
+          PY
       - name: Install dependencies
         run: flutter pub get
       - name: Build release APK
