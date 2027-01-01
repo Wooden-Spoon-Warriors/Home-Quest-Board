@@ -26,3 +26,27 @@ This migration creates the first shared-data foundation for The Family Guild.
 The migration creates the database, not the finished app integration. The current APK does not yet connect to Supabase, create accounts, or sync records. Those app features are the next development stage.
 
 Do not share the database service-role key. The app will use the project URL and publishable/anon key with authenticated user sessions and database row-level security.
+
+
+## Connect the Android app
+
+In the GitHub repository:
+
+1. Open **Settings → Secrets and variables → Actions**.
+2. Add a repository secret named `SUPABASE_URL` containing the Project URL.
+3. Add a repository secret named `SUPABASE_ANON_KEY` containing the publishable/anon key.
+4. Run the **Build Android APK** workflow, or wait for the PR build. The workflow passes these values into the app at build time.
+
+For a local build, run:
+
+```sh
+flutter run --dart-define=SUPABASE_URL=YOUR_PROJECT_URL --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
+```
+
+The first parent creates an account and creates the family. The second parent creates their own account and joins using the family invite code. To retrieve the code in Supabase SQL Editor, run:
+
+```sql
+select name, invite_code from public.families;
+```
+
+Treat the invite code like a family join link and only share it with the other parent.
