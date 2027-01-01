@@ -47,7 +47,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
         loading=false;loadError=null;
       });
       subscribe(id);
-    }catch(e){if(mounted)setState(()=>{loading=false;loadError=e.toString();});}
+    }catch(e){if(mounted)setState(() {loading=false;loadError=e.toString();});}
   }
 
   void subscribe(String id){
@@ -59,6 +59,10 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     channel=c.subscribe();
   }
   void message(String s){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));}
+  String rewardTitle(dynamic id){
+    for(final r in rewards){if(r['id']==id)return r['title'].toString();}
+    return 'Market reward';
+  }
   String memberName(String? id){
     final found=members.where((m)=>m['user_id']==id);
     return found.isEmpty?'Unassigned':found.first['display_name'].toString();
@@ -228,7 +232,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     heading('MARKET PURCHASE HISTORY'),
     for(final p in purchases)ParchmentPanel(child:Row(children:[
       Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text(rewards.where((r)=>r['id']==p['reward_id']).map((r)=>r['title']).firstOrNull?.toString()??'Market reward',style:const TextStyle(color:ink,fontWeight:FontWeight.bold)),
+        Text(rewardTitle(p['reward_id']),style:const TextStyle(color:ink,fontWeight:FontWeight.bold)),
         Text(p['status'].toString()+' • '+p['purchased_at'].toString().substring(0,10),style:const TextStyle(color:timber,fontSize:11)),
       ])),Text(p['price_paid'].toString()+' gold',style:const TextStyle(color:ink,fontWeight:FontWeight.bold)),
       if(isParent&&p['status']=='redeemed')IconButton(onPressed:()=>refund(p),icon:const Icon(Icons.undo,color:timber),tooltip:'Refund purchase'),
