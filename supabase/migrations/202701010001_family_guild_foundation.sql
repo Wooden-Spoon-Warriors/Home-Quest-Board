@@ -303,6 +303,9 @@ begin
   if not public.is_family_member(q.family_id) then raise exception 'Not a member of this family'; end if;
   if q.status <> 'open' then raise exception 'This quest is no longer open'; end if;
   recipient := coalesce(q.assigned_to, auth.uid());
+  if not exists (select 1 from public.family_members where family_id = q.family_id and user_id = recipient) then
+    raise exception 'The assigned member is not part of this family';
+  end if;
   if recipient <> auth.uid() and not public.is_family_parent(q.family_id) then
     raise exception 'Only the assigned member or a parent can complete this quest';
   end if;
@@ -349,6 +352,11 @@ begin
   if not reward.available or (reward.expires_at is not null and reward.expires_at <= now()) then
     raise exception 'This reward is unavailable';
   end if;
+  if reward.target <> 'both' and not exists (
+    select 1 from public.family_members fm
+    where fm.family_id = reward.family_id and fm.user_id = auth.uid()
+      and lower(fm.display_name) = reward.target
+  ) then raise exception 'This reward is not listed for your account'; end if;
   if reward.stock is not null and reward.stock < 1 then raise exception 'Out of stock'; end if;
 
   if account_type_input = 'guild' then
