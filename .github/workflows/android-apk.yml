@@ -31,6 +31,23 @@ jobs:
           channel: stable
       - name: Generate Android platform files
         run: flutter create --platforms=android --project-name family_guild .
+      - name: Ensure Android network permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          permissions = [
+              '    <uses-permission android:name="android.permission.INTERNET"/>',
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>',
+          ]
+          missing = [permission for permission in permissions
+                     if permission.split('"')[1] not in content]
+          if missing:
+              content = content.replace("<application", "\n".join(missing) + "\n    <application", 1)
+              manifest.write_text(content)
+          PY
       - name: Install dependencies
         run: flutter pub get
       - name: Build release APK
