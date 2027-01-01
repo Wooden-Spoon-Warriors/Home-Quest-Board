@@ -203,39 +203,92 @@ alter table public.adventures enable row level security;
 alter table public.adventure_checklist_items enable row level security;
 
 -- Members can read their own family and its membership list.
+drop policy if exists "members read families" on public.families;
 create policy "members read families" on public.families for select using (public.is_family_member(id));
+drop policy if exists "authenticated users create family" on public.families;
 create policy "authenticated users create family" on public.families for insert to authenticated with check (created_by = auth.uid());
+drop policy if exists "parents update family" on public.families;
 create policy "parents update family" on public.families for update using (public.is_family_parent(id)) with check (public.is_family_parent(id));
 
+drop policy if exists "members read membership" on public.family_members;
 create policy "members read membership" on public.family_members for select using (public.is_family_member(family_id));
+drop policy if exists "users join as themselves" on public.family_members;
 create policy "users join as themselves" on public.family_members for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "parents manage membership" on public.family_members;
 create policy "parents manage membership" on public.family_members for delete using (public.is_family_parent(family_id));
 
 -- Standard family-scoped access policies.
+drop policy if exists "members manage child profiles" on public.child_profiles;
 create policy "members manage child profiles" on public.child_profiles for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members manage events" on public.family_events;
 create policy "members manage events" on public.family_events for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members manage quests" on public.quests;
 create policy "members manage quests" on public.quests for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members read gold accounts" on public.gold_accounts;
 create policy "members read gold accounts" on public.gold_accounts for select using (public.is_family_member(family_id));
+drop policy if exists "members read gold ledger" on public.gold_ledger;
 create policy "members read gold ledger" on public.gold_ledger for select using (public.is_family_member(family_id));
+drop policy if exists "members manage rewards" on public.market_rewards;
 create policy "members manage rewards" on public.market_rewards for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members read purchases" on public.market_purchases;
 create policy "members read purchases" on public.market_purchases for select using (public.is_family_member(family_id));
+drop policy if exists "members manage meals" on public.meal_plans;
 create policy "members manage meals" on public.meal_plans for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members manage shopping" on public.shopping_items;
 create policy "members manage shopping" on public.shopping_items for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members manage adventures" on public.adventures;
 create policy "members manage adventures" on public.adventures for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+drop policy if exists "members manage adventure checklist" on public.adventure_checklist_items;
 create policy "members manage adventure checklist" on public.adventure_checklist_items for all
   using (exists (select 1 from public.adventures a where a.id = adventure_id and public.is_family_member(a.family_id)))
   with check (exists (select 1 from public.adventures a where a.id = adventure_id and public.is_family_member(a.family_id)));
 
 -- Realtime is used by both phones to see shared changes promptly.
-alter publication supabase_realtime add table public.family_events;
-alter publication supabase_realtime add table public.quests;
-alter publication supabase_realtime add table public.gold_accounts;
-alter publication supabase_realtime add table public.gold_ledger;
-alter publication supabase_realtime add table public.market_rewards;
-alter publication supabase_realtime add table public.market_purchases;
-alter publication supabase_realtime add table public.meal_plans;
-alter publication supabase_realtime add table public.shopping_items;
-alter publication supabase_realtime add table public.adventures;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'family_events') then
+    alter publication supabase_realtime add table public.family_events;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'quests') then
+    alter publication supabase_realtime add table public.quests;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'gold_accounts') then
+    alter publication supabase_realtime add table public.gold_accounts;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'gold_ledger') then
+    alter publication supabase_realtime add table public.gold_ledger;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'market_rewards') then
+    alter publication supabase_realtime add table public.market_rewards;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'market_purchases') then
+    alter publication supabase_realtime add table public.market_purchases;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'meal_plans') then
+    alter publication supabase_realtime add table public.meal_plans;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'shopping_items') then
+    alter publication supabase_realtime add table public.shopping_items;
+  end if;
+end $;
+do $ begin
+  if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'adventures') then
+    alter publication supabase_realtime add table public.adventures;
+  end if;
+end $;
 
 
 -- XP belongs to each family member and is never spendable.
@@ -394,19 +447,27 @@ grant execute on function public.redeem_market_reward(uuid, text) to authenticat
 
 -- Restrict writes that must go through transactional RPCs.
 drop policy if exists "members manage quests" on public.quests;
+drop policy if exists "members read quests" on public.quests;
 create policy "members read quests" on public.quests for select using (public.is_family_member(family_id));
+drop policy if exists "parents create quests" on public.quests;
 create policy "parents create quests" on public.quests for insert with check (public.is_family_parent(family_id) and created_by = auth.uid());
+drop policy if exists "parents edit open quests" on public.quests;
 create policy "parents edit open quests" on public.quests for update
   using (public.is_family_parent(family_id) and status = 'open')
   with check (public.is_family_parent(family_id) and status = 'open');
+drop policy if exists "parents delete open quests" on public.quests;
 create policy "parents delete open quests" on public.quests for delete
   using (public.is_family_parent(family_id) and status = 'open');
 
 drop policy if exists "members manage rewards" on public.market_rewards;
+drop policy if exists "members read rewards" on public.market_rewards;
 create policy "members read rewards" on public.market_rewards for select using (public.is_family_member(family_id));
+drop policy if exists "parents create rewards" on public.market_rewards;
 create policy "parents create rewards" on public.market_rewards for insert
   with check (public.is_family_parent(family_id) and created_by = auth.uid());
+drop policy if exists "parents edit rewards" on public.market_rewards;
 create policy "parents edit rewards" on public.market_rewards for update
   using (public.is_family_parent(family_id)) with check (public.is_family_parent(family_id));
+drop policy if exists "parents delete rewards" on public.market_rewards;
 create policy "parents delete rewards" on public.market_rewards for delete
   using (public.is_family_parent(family_id));
