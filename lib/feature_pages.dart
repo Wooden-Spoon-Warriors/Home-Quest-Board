@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
 import 'quest_bank_pages.dart';
+import 'chronicle_page.dart';
 
 class SectionPage extends StatefulWidget {
   final GuildSection section;
@@ -282,6 +283,7 @@ class _SectionPageState extends State<SectionPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (name == 'The Chronicle') return ChroniclePage(section: widget.section);
     if (name == 'The Quest Board' || name == 'Bank & Market') return QuestBankPage(section: widget.section);
     return Scaffold(
     appBar: AppBar(backgroundColor: timber, foregroundColor: paper, title: Text(name), actions: [IconButton(onPressed: load, icon: const Icon(Icons.refresh), tooltip: 'Refresh')]),
