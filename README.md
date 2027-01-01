@@ -12,11 +12,11 @@ A shared family organiser with a rustic medieval guild-hall aesthetic.
 - The Adventures
 
 ## Development status
-The Flutter app shell and timber-and-parchment visual design are in place. The first shared-backend database migration is in `supabase/migrations/`.
+The Flutter app shell and timber-and-parchment visual design are in place. The app now has Supabase email sign-in/sign-up and first-time family creation/joining screens. The shared-backend database migration is in `supabase/migrations/`.
 
 The migration defines family membership, child profiles, shared events, quests, XP, separate personal and guild gold accounts, the gold ledger, market rewards and purchases, meal plans, shopping items, adventures and checklists. It also applies row-level security and adds transactional database functions for family setup, quest completion and reward redemption.
 
-**The current APK is still a visual shell.** Supabase authentication, app-to-database connectivity, Google Calendar sync, notifications and working feature screens have not yet been implemented.
+**The feature sections are still placeholders.** Supabase sign-in and family onboarding are implemented in the app, but the app has not yet been tested against a live Supabase project. Google Calendar sync, notifications and the working feature screens remain future work.
 
 ## Set up the shared database
 Follow [Supabase setup instructions](supabase/SETUP.md). Do not put a service-role key in the app or repository.
