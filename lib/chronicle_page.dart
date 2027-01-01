@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'guild_notifications.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, parchment, guildButtonStyle;
 
 class ChroniclePage extends StatefulWidget {
@@ -48,6 +49,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
       final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
       if (!mounted) return;
       setState(() { familyId = id; events = List<Map<String, dynamic>>.from(result); loading = false; });
+      await GuildNotifications.instance.syncEvents(events);
       if (channel == null) {
         channel = client.channel('chronicle-' + id).onPostgresChanges(
           event: PostgresChangeEvent.all, schema: 'public', table: 'family_events',
@@ -222,7 +224,11 @@ class _ChroniclePageState extends State<ChroniclePage> {
       ],
     )) ?? false;
     if (!yes) return;
-    try { await client.from('family_events').delete().eq('id', event['id']); await load(); }
+    try {
+      await client.from('family_events').delete().eq('id', event['id']);
+      await GuildNotifications.instance.cancelEvent(event['id'].toString());
+      await load();
+    }
     catch (e) { _message('Could not delete event: ' + e.toString()); }
   }
 
