@@ -1,23 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() => runApp(const FamilyGuildApp());
-
-const wood = Color(0xFF382318);
-const timber = Color(0xFF654329);
-const parchment = Color(0xFFE8D4AA);
-const paper = Color(0xFFF2E4C3);
-const ink = Color(0xFF392719);
-const brass = Color(0xFFB18A4E);
+const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
+const paper = Color(0xFFF2E4C3), ink = Color(0xFF392719), brass = Color(0xFFB18A4E);
 const forest = Color(0xFF34452F);
+const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
-class GuildSection {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final String description;
-  const GuildSection(this.title, this.subtitle, this.icon, this.description);
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty) {
+    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+  }
+  runApp(const FamilyGuildApp());
 }
 
+class GuildSection {
+  final String title, subtitle, description;
+  final IconData icon;
+  const GuildSection(this.title, this.subtitle, this.icon, this.description);
+}
 const sections = [
   GuildSection('The Chronicle', 'Calendar & events', Icons.calendar_month, 'Shared family calendar, appointments, school events and reminders.'),
   GuildSection('The Kitchen', 'Meals & shopping', Icons.soup_kitchen, 'Weekly meal planning, recipes, ingredients and a shared shopping list.'),
@@ -29,211 +31,366 @@ const sections = [
 
 class FamilyGuildApp extends StatelessWidget {
   const FamilyGuildApp({super.key});
-
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'The Family Guild',
-    debugShowCheckedModeBanner: false,
+    title: 'The Family Guild', debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      useMaterial3: true,
-      scaffoldBackgroundColor: wood,
-      colorScheme: ColorScheme.fromSeed(seedColor: forest),
-      fontFamily: 'Georgia',
+      useMaterial3: true, scaffoldBackgroundColor: wood,
+      colorScheme: ColorScheme.fromSeed(seedColor: forest), fontFamily: 'Georgia',
+      inputDecorationTheme: const InputDecorationTheme(
+        filled: true, fillColor: paper,
+        border: OutlineInputBorder(borderRadius: BorderRadius.zero),
+        enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: brass), borderRadius: BorderRadius.zero),
+        focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: forest, width: 2), borderRadius: BorderRadius.zero),
+        labelStyle: TextStyle(color: ink),
+      ),
     ),
-    home: const GuildHallPage(),
+    home: supabaseUrl.isEmpty || supabaseAnonKey.isEmpty ? const ConfigurationPage() : const AuthGate(),
   );
+}
+
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder<AuthState>(
+    stream: Supabase.instance.client.auth.onAuthStateChange,
+    builder: (context, snapshot) => Supabase.instance.client.auth.currentSession == null
+      ? const SignInPage() : const FamilyGate(),
+  );
+}
+
+class FamilyGate extends StatefulWidget {
+  const FamilyGate({super.key});
+  @override
+  State<FamilyGate> createState() => _FamilyGateState();
+}
+class _FamilyGateState extends State<FamilyGate> {
+  late Future<List<Map<String, dynamic>>> _membership;
+  @override
+  void initState() { super.initState(); _load(); }
+  void _load() {
+    _membership = Supabase.instance.client.from('family_members')
+      .select('family_id, display_name, role')
+      .eq('user_id', Supabase.instance.client.auth.currentUser!.id).limit(1);
+  }
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Map<String, dynamic>>>(
+    future: _membership,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) return const LoadingPage();
+      if (snapshot.hasError) return MessagePage(
+        title: 'THE GUILD GATE IS CLOSED',
+        message: 'You are signed in, but the family database could not be reached. Check that the database migration has been applied.',
+        actionText: 'Sign out', onAction: () => Supabase.instance.client.auth.signOut());
+      if (snapshot.data == null || snapshot.data!.isEmpty) {
+        return FamilySetupPage(onFamilyReady: () => setState(_load));
+      }
+      return const GuildHallPage();
+    },
+  );
+}
+
+class SignInPage extends StatefulWidget {
+  const SignInPage({super.key});
+  @override
+  State<SignInPage> createState() => _SignInPageState();
+}
+class _SignInPageState extends State<SignInPage> {
+  final _email = TextEditingController(), _password = TextEditingController();
+  bool _creating = false, _busy = false;
+  String? _error, _notice;
+  Future<void> _submit() async {
+    if (_email.text.trim().isEmpty || _password.text.length < 6) {
+      setState(() => _error = 'Enter your email and a password of at least 6 characters.'); return;
+    }
+    setState(() { _busy = true; _error = null; _notice = null; });
+    try {
+      if (_creating) {
+        final result = await Supabase.instance.client.auth.signUp(email: _email.text.trim(), password: _password.text);
+        if (result.session == null && mounted) setState(() => _notice = 'Account created. Check your email to confirm it, then sign in.');
+      } else {
+        await Supabase.instance.client.auth.signInWithPassword(email: _email.text.trim(), password: _password.text);
+      }
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not connect. Check your internet connection and try again.');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  void dispose() { _email.dispose(); _password.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: Center(child: SingleChildScrollView(
+    padding: const EdgeInsets.all(18),
+    child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.shield, size: 42, color: timber), const SizedBox(height: 8),
+      const Text('THE FAMILY GUILD', style: TextStyle(color: ink, fontSize: 24, fontWeight: FontWeight.bold)),
+      const Divider(color: brass, height: 24),
+      Text(_creating ? 'CREATE YOUR ACCOUNT' : 'WELCOME BACK, ADVENTURER',
+        style: const TextStyle(color: ink, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 14),
+      TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email address')),
+      const SizedBox(height: 10),
+      TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
+      if (_error != null) ErrorNote(_error!),
+      if (_notice != null) NoticeText(_notice!),
+      const SizedBox(height: 14),
+      SizedBox(width: double.infinity, child: ElevatedButton(
+        style: guildButtonStyle, onPressed: _busy ? null : _submit,
+        child: Text(_busy ? 'PLEASE WAIT…' : (_creating ? 'CREATE ACCOUNT' : 'SIGN IN')))),
+      TextButton(
+        onPressed: _busy ? null : () => setState(() { _creating = !_creating; _error = null; _notice = null; }),
+        child: Text(_creating ? 'Already have an account? Sign in' : 'New to the guild? Create an account',
+          style: const TextStyle(color: forest))),
+    ])),
+  ))));
+}
+
+class FamilySetupPage extends StatefulWidget {
+  final VoidCallback onFamilyReady;
+  const FamilySetupPage({super.key, required this.onFamilyReady});
+  @override
+  State<FamilySetupPage> createState() => _FamilySetupPageState();
+}
+class _FamilySetupPageState extends State<FamilySetupPage> {
+  final _name = TextEditingController(), _family = TextEditingController(text: 'The Family Guild'), _invite = TextEditingController();
+  bool _joining = false, _busy = false;
+  String? _error;
+  Future<void> _submit() async {
+    if (_name.text.trim().isEmpty || (_joining && _invite.text.trim().isEmpty)) {
+      setState(() => _error = 'Fill in your name and the required family details.'); return;
+    }
+    setState(() { _busy = true; _error = null; });
+    try {
+      if (_joining) {
+        await Supabase.instance.client.rpc('join_family', params: {
+          'invite_code_input': _invite.text.trim(), 'member_name': _name.text.trim()});
+      } else {
+        await Supabase.instance.client.rpc('create_family', params: {
+          'family_name': _family.text.trim(), 'member_name': _name.text.trim()});
+      }
+      widget.onFamilyReady();
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not complete setup. Check the invite code and confirm the Supabase migration has been run.');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+  @override
+  void dispose() { _name.dispose(); _family.dispose(); _invite.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: Center(child: SingleChildScrollView(
+    padding: const EdgeInsets.all(18),
+    child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.castle, size: 42, color: timber), const SizedBox(height: 8),
+      const Text('ESTABLISH YOUR GUILD', style: TextStyle(color: ink, fontSize: 21, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      const Text('Create the family space on one account. The other parent can join using its invite code.',
+        textAlign: TextAlign.center, style: TextStyle(color: ink)),
+      const SizedBox(height: 16),
+      TextField(controller: _name, decoration: const InputDecoration(labelText: 'Your name (Mum or Dad)')),
+      const SizedBox(height: 10),
+      if (!_joining)
+        TextField(controller: _family, decoration: const InputDecoration(labelText: 'Family name'))
+      else
+        TextField(controller: _invite, textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'Family invite code')),
+      if (_error != null) ErrorNote(_error!),
+      const SizedBox(height: 14),
+      SizedBox(width: double.infinity, child: ElevatedButton(style: guildButtonStyle,
+        onPressed: _busy ? null : _submit,
+        child: Text(_busy ? 'PLEASE WAIT…' : (_joining ? 'JOIN FAMILY' : 'CREATE FAMILY')))),
+      TextButton(onPressed: _busy ? null : () => setState(() { _joining = !_joining; _error = null; }),
+        child: Text(_joining ? 'Create a new family instead' : 'I already have an invite code',
+          style: const TextStyle(color: forest))),
+      Align(alignment: Alignment.centerRight, child: TextButton(
+        onPressed: () => Supabase.instance.client.auth.signOut(),
+        child: const Text('Sign out', style: TextStyle(color: timber)))),
+    ])),
+  ))));
 }
 
 class GuildHallPage extends StatelessWidget {
   const GuildHallPage({super.key});
-
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF513522), wood, Color(0xFF21140D)],
-          ),
-        ),
-        child: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            TimberPlaque(
-              child: Column(children: const [
-                Icon(Icons.shield, color: brass, size: 38),
-                SizedBox(height: 5),
-                Text('THE FAMILY GUILD',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: paper, fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 1)),
-                Text('TOGETHER, THROUGH EVERY ADVENTURE',
-                  style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.1)),
+  Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: ListView(
+    padding: const EdgeInsets.all(12),
+    children: [
+      TimberPlaque(child: Column(children: const [
+        Icon(Icons.shield, color: brass, size: 38), SizedBox(height: 5),
+        Text('THE FAMILY GUILD', textAlign: TextAlign.center,
+          style: TextStyle(color: paper, fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 1)),
+        Text('TOGETHER, THROUGH EVERY ADVENTURE', style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.1)),
+      ])),
+      const SizedBox(height: 12),
+      ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
+        Center(child: Text('GUILD HALL', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: ink, letterSpacing: 1))),
+        Center(child: Text('The family noticeboard', style: TextStyle(color: timber, fontStyle: FontStyle.italic))),
+        Divider(color: brass, thickness: 1.3),
+        Notice(icon: Icons.push_pin, title: "TODAY'S NOTICES", detail: 'Quests, events and reminders will appear here.'),
+        Notice(icon: Icons.calendar_month, title: 'THE CHRONICLE', detail: 'Family events and appointments at a glance.'),
+        Notice(icon: Icons.soup_kitchen, title: 'THE KITCHEN', detail: "Tonight's meal and the shopping list."),
+        Notice(icon: Icons.explore, title: 'UPCOMING ADVENTURES', detail: 'Holidays, days out and celebrations.'),
+      ])),
+      const SizedBox(height: 12),
+      TimberPlaque(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('CHOOSE YOUR DESTINATION', style: TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1)),
+        const SizedBox(height: 8),
+        ...sections.map((section) => Padding(padding: const EdgeInsets.only(bottom: 7),
+          child: InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SectionPage(section: section))),
+            child: Container(
+              decoration: BoxDecoration(color: const Color(0xFF654329), border: Border.all(color: brass, width: 1.3)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+              child: Row(children: [
+                Icon(section.icon, color: parchment, size: 25), const SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(section.title, style: const TextStyle(color: paper, fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(section.subtitle, style: const TextStyle(color: parchment, fontSize: 11)),
+                ])),
+                const Icon(Icons.chevron_right, color: brass),
               ]),
             ),
-            const SizedBox(height: 12),
-            ParchmentPanel(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Center(child: Text('GUILD HALL',
-                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: ink, letterSpacing: 1))),
-                const Center(child: Text('The family noticeboard',
-                  style: TextStyle(color: timber, fontStyle: FontStyle.italic))),
-                const Divider(color: brass, thickness: 1.3),
-                const Notice(icon: Icons.push_pin, title: "TODAY'S NOTICES", detail: 'Quests, events and reminders will appear here.'),
-                const Notice(icon: Icons.calendar_month, title: 'THE CHRONICLE', detail: 'Family events and appointments at a glance.'),
-                const Notice(icon: Icons.soup_kitchen, title: 'THE KITCHEN', detail: "Tonight's meal and the shopping list."),
-                const Notice(icon: Icons.explore, title: 'UPCOMING ADVENTURES', detail: 'Holidays, days out and celebrations.'),
-              ]),
-            ),
-            const SizedBox(height: 12),
-            TimberPlaque(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('CHOOSE YOUR DESTINATION',
-                  style: TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1)),
-                const SizedBox(height: 8),
-                ...sections.map((section) => Padding(
-                  padding: const EdgeInsets.only(bottom: 7),
-                  child: InkWell(
-                    onTap: () => Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => SectionPage(section: section))),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF654329),
-                        border: Border.all(color: brass, width: 1.3),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-                      child: Row(children: [
-                        Icon(section.icon, color: parchment, size: 25),
-                        const SizedBox(width: 12),
-                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(section.title, style: const TextStyle(color: paper, fontWeight: FontWeight.bold, fontSize: 16)),
-                          Text(section.subtitle, style: const TextStyle(color: parchment, fontSize: 11)),
-                        ])),
-                        const Icon(Icons.chevron_right, color: brass),
-                      ]),
-                    ),
-                  ),
-                )),
-              ]),
-            ),
-            const SizedBox(height: 12),
-            const Center(child: Text('A HOME FOR YOUR NEXT ADVENTURE',
-              style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.5))),
-          ],
-        ),
-      ),
-    ),
-  );
+          ))),
+      ])),
+      const SizedBox(height: 12),
+      Center(child: TextButton.icon(
+        onPressed: () => Supabase.instance.client.auth.signOut(),
+        icon: const Icon(Icons.logout, color: parchment),
+        label: const Text('SIGN OUT', style: TextStyle(color: parchment)))),
+      const Center(child: Text('A HOME FOR YOUR NEXT ADVENTURE', style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.5))),
+    ],
+  )));
 }
 
 class SectionPage extends StatelessWidget {
   final GuildSection section;
   const SectionPage({super.key, required this.section});
-
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      backgroundColor: timber,
-      foregroundColor: paper,
-      title: Text(section.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-    ),
-    body: Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(colors: [Color(0xFF513522), wood, Color(0xFF21140D)]),
-      ),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: ParchmentPanel(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(section.icon, size: 48, color: timber),
-              const SizedBox(height: 12),
-              Text(section.title.toUpperCase(), textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 24, color: ink, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text(section.description, textAlign: TextAlign.center,
-                style: const TextStyle(color: ink, height: 1.5)),
-              const SizedBox(height: 16),
-              const Text('This section is being built.',
-                style: TextStyle(color: timber, fontStyle: FontStyle.italic)),
-            ]),
-          ),
-        ),
-      ),
-    ),
+    appBar: AppBar(backgroundColor: timber, foregroundColor: paper,
+      title: Text(section.title, style: const TextStyle(fontWeight: FontWeight.bold))),
+    body: GuildBackdrop(child: Center(child: Padding(padding: const EdgeInsets.all(16),
+      child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(section.icon, size: 48, color: timber), const SizedBox(height: 12),
+        Text(section.title.toUpperCase(), textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 24, color: ink, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Text(section.description, textAlign: TextAlign.center, style: const TextStyle(color: ink, height: 1.5)),
+        const SizedBox(height: 16),
+        const Text('This section is being built.', style: TextStyle(color: timber, fontStyle: FontStyle.italic)),
+      ]))))),
   );
 }
 
+class ConfigurationPage extends StatelessWidget {
+  const ConfigurationPage({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: Center(child: Padding(
+    padding: const EdgeInsets.all(18),
+    child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: const [
+      Icon(Icons.settings, size: 42, color: timber), SizedBox(height: 10),
+      Text('THE GUILD NEEDS ITS HOME', textAlign: TextAlign.center,
+        style: TextStyle(color: ink, fontSize: 22, fontWeight: FontWeight.bold)),
+      SizedBox(height: 10),
+      Text('The app is ready for its shared database, but it has not been connected yet. Create a Supabase project, run the migration in supabase/migrations, then build with SUPABASE_URL and SUPABASE_ANON_KEY.',
+        textAlign: TextAlign.center, style: TextStyle(color: ink, height: 1.45)),
+    ])),
+  ))));
+}
+class LoadingPage extends StatelessWidget {
+  const LoadingPage({super.key});
+  @override
+  Widget build(BuildContext context) => const Scaffold(
+    body: GuildBackdrop(child: Center(child: CircularProgressIndicator(color: brass))));
+}
+class MessagePage extends StatelessWidget {
+  final String title, message, actionText;
+  final VoidCallback onAction;
+  const MessagePage({super.key, required this.title, required this.message, required this.actionText, required this.onAction});
+  @override
+  Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: Center(child: Padding(
+    padding: const EdgeInsets.all(18),
+    child: ParchmentPanel(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Text(title, textAlign: TextAlign.center, style: const TextStyle(color: ink, fontSize: 22, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12), Text(message, textAlign: TextAlign.center, style: const TextStyle(color: ink)),
+      const SizedBox(height: 12),
+      ElevatedButton(style: guildButtonStyle, onPressed: onAction, child: Text(actionText)),
+    ])),
+  ))));
+}
+class GuildBackdrop extends StatelessWidget {
+  final Widget child;
+  const GuildBackdrop({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => SafeArea(child: Container(
+    decoration: const BoxDecoration(gradient: LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xFF513522), wood, Color(0xFF21140D)])),
+    child: child));
+}
+const guildButtonStyle = ButtonStyle(
+  backgroundColor: WidgetStatePropertyAll(forest), foregroundColor: WidgetStatePropertyAll(paper),
+  shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.zero, side: BorderSide(color: brass))),
+);
+class ErrorNote extends StatelessWidget {
+  final String message;
+  const ErrorNote(this.message, {super.key});
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(top: 10),
+    child: Text(message, style: const TextStyle(color: Color(0xFF8B1E16), fontSize: 12)));
+}
+class NoticeText extends StatelessWidget {
+  final String message;
+  const NoticeText(this.message, {super.key});
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(top: 10),
+    child: Text(message, style: const TextStyle(color: forest, fontSize: 12)));
+}
 class TimberPlaque extends StatelessWidget {
   final Widget child;
   const TimberPlaque({super.key, required this.child});
-
   @override
   Widget build(BuildContext context) => Container(
     decoration: BoxDecoration(
       gradient: const LinearGradient(colors: [Color(0xFF795234), timber, Color(0xFF402719)]),
       border: Border.all(color: brass, width: 2),
-      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 7, offset: Offset(2, 4))],
-    ),
+      boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 7, offset: Offset(2, 4))]),
     padding: const EdgeInsets.all(14),
     child: Stack(children: [
       const Positioned(top: 0, left: 0, child: Nail()),
       const Positioned(top: 0, right: 0, child: Nail()),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), child: child),
-    ]),
-  );
+    ]));
 }
-
 class Nail extends StatelessWidget {
   const Nail({super.key});
   @override
-  Widget build(BuildContext context) => Container(
-    width: 8, height: 8,
-    decoration: const BoxDecoration(
-      shape: BoxShape.circle, color: Color(0xFFC0AA82),
-      boxShadow: [BoxShadow(color: Colors.black54, blurRadius: 2, offset: Offset(1, 1))],
-    ),
-  );
+  Widget build(BuildContext context) => Container(width: 8, height: 8,
+    decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFC0AA82),
+      boxShadow: [BoxShadow(color: Colors.black54, blurRadius: 2, offset: Offset(1, 1))]));
 }
-
 class ParchmentPanel extends StatelessWidget {
   final Widget child;
   const ParchmentPanel({super.key, required this.child});
-
   @override
   Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      color: parchment,
-      border: Border.all(color: const Color(0xFF9B7544), width: 2),
-      boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6, offset: Offset(2, 4))],
-    ),
-    padding: const EdgeInsets.all(16),
-    child: child,
-  );
+    decoration: BoxDecoration(color: parchment, border: Border.all(color: const Color(0xFF9B7544), width: 2),
+      boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6, offset: Offset(2, 4))]),
+    padding: const EdgeInsets.all(16), child: child);
 }
-
 class Notice extends StatelessWidget {
   final IconData icon;
-  final String title;
-  final String detail;
+  final String title, detail;
   const Notice({super.key, required this.icon, required this.title, required this.detail});
-
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 9),
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(bottom: 9),
     child: Container(
       decoration: BoxDecoration(color: paper, border: Border.all(color: brass)),
       padding: const EdgeInsets.all(11),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(icon, color: timber, size: 25),
-        const SizedBox(width: 10),
+        Icon(icon, color: timber, size: 25), const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: const TextStyle(color: ink, fontWeight: FontWeight.bold, letterSpacing: .5)),
-          const SizedBox(height: 3),
-          Text(detail, style: const TextStyle(color: ink, fontSize: 12, height: 1.35)),
+          const SizedBox(height: 3), Text(detail, style: const TextStyle(color: ink, fontSize: 12, height: 1.35)),
         ])),
-      ]),
-    ),
-  );
+      ])));
 }
