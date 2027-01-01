@@ -113,8 +113,8 @@ class _SignInPageState extends State<SignInPage> {
       }
     } on AuthException catch (e) {
       if (mounted) setState(() => _error = e.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Could not connect. Check your internet connection and try again.');
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Connection failed (${e.runtimeType}): $e');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   @override
@@ -170,8 +170,8 @@ class _FamilySetupPageState extends State<FamilySetupPage> {
           'family_name': _family.text.trim(), 'member_name': _name.text.trim()});
       }
       widget.onFamilyReady();
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Could not complete setup. Check the invite code and confirm the Supabase migration has been run.');
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Setup failed (${e.runtimeType}): $e');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   @override
