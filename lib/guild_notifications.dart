@@ -35,6 +35,7 @@ class GuildNotifications {
   Future<void> scheduleEvent(Map<String, dynamic> event) async {
     await initialise();
     final eventId = event['id']?.toString();
+    if (eventId != null) await _plugin.cancel(_id(eventId));
     final startRaw = event['starts_at']?.toString();
     final minutes = event['reminder_minutes'];
     if (eventId == null || startRaw == null || minutes == null) return;
