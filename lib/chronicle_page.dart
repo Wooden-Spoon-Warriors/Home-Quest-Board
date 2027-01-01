@@ -16,6 +16,8 @@ class _ChroniclePageState extends State<ChroniclePage> {
   bool loading = true;
   String? error;
   DateTime selectedDay = _day(DateTime.now());
+  String personFilter = 'All';
+  String categoryFilter = 'all';
   RealtimeChannel? channel;
 
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -64,7 +66,14 @@ class _ChroniclePageState extends State<ChroniclePage> {
   }
 
   List<Map<String, dynamic>> get dayEvents {
-    final list = events.where((e) => _onDay(e, selectedDay)).toList();
+    final list = events.where((e) {
+      if (!_onDay(e, selectedDay)) return false;
+      final person = e['person']?.toString() ?? 'Everyone';
+      final category = e['category']?.toString() ?? 'other';
+      final personMatches = personFilter == 'All' || person == 'Everyone' || person == personFilter || (personFilter == 'Mum' && person == 'Mum and Dad') || (personFilter == 'Dad' && person == 'Mum and Dad');
+      final categoryMatches = categoryFilter == 'all' || category == categoryFilter;
+      return personMatches && categoryMatches;
+    }).toList();
     list.sort((a, b) {
       if (a['all_day'] == true && b['all_day'] != true) return -1;
       if (b['all_day'] == true && a['all_day'] != true) return 1;
@@ -306,6 +315,31 @@ class _ChroniclePageState extends State<ChroniclePage> {
               ])),
               const SizedBox(height: 10),
               _weekDays(),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: DropdownButtonFormField<String>(
+                  value: personFilter,
+                  decoration: const InputDecoration(labelText: 'Person', contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                  items: const ['All','Mum','Dad','Imogen','Thomas'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+                  onChanged: (v) { if (v != null) setState(() => personFilter = v); },
+                )),
+                const SizedBox(width: 8),
+                Expanded(child: DropdownButtonFormField<String>(
+                  value: categoryFilter,
+                  decoration: const InputDecoration(labelText: 'Category', contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All categories')),
+                    DropdownMenuItem(value: 'appointment', child: Text('Appointments')),
+                    DropdownMenuItem(value: 'school/nursery', child: Text('School / nursery')),
+                    DropdownMenuItem(value: 'outing', child: Text('Outings')),
+                    DropdownMenuItem(value: 'work', child: Text('Work')),
+                    DropdownMenuItem(value: 'birthday', child: Text('Birthdays')),
+                    DropdownMenuItem(value: 'holiday', child: Text('Holidays')),
+                    DropdownMenuItem(value: 'other', child: Text('Other')),
+                  ],
+                  onChanged: (v) { if (v != null) setState(() => categoryFilter = v); },
+                )),
+              ]),
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(child: Text(_date(selectedDay).toUpperCase(), style: const TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1))),
