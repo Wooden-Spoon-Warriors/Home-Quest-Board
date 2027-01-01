@@ -364,38 +364,49 @@ class _ChroniclePageState extends State<ChroniclePage> {
               const SizedBox(height: 10),
               _monthCalendar(),
               const SizedBox(height: 18),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: DropdownButtonFormField<String>(
-                  value: personFilter,
-                  decoration: const InputDecoration(
-                    labelText: 'Person',
-                    floatingLabelBehavior: FloatingLabelBehavior.always,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                  ),
-                  items: const ['All','Mum','Dad','Imogen','Thomas'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-                  onChanged: (v) { if (v != null) setState(() => personFilter = v); },
-                )),
-                const SizedBox(width: 8),
-                Expanded(child: DropdownButtonFormField<String>(
-                  value: categoryFilter,
-                  decoration: const InputDecoration(
-                    labelText: 'Category',
-                    floatingLabelBehavior: FloatingLabelBehavior.always,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'all', child: Text('All categories')),
-                    DropdownMenuItem(value: 'appointment', child: Text('Appointments')),
-                    DropdownMenuItem(value: 'school/nursery', child: Text('School / nursery')),
-                    DropdownMenuItem(value: 'outing', child: Text('Outings')),
-                    DropdownMenuItem(value: 'work', child: Text('Work')),
-                    DropdownMenuItem(value: 'birthday', child: Text('Birthdays')),
-                    DropdownMenuItem(value: 'holiday', child: Text('Holidays')),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
-                  ],
-                  onChanged: (v) { if (v != null) setState(() => categoryFilter = v); },
-                )),
-              ]),
+              LayoutBuilder(builder: (context, constraints) {
+                final dropdownWidth = constraints.maxWidth;
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(width: dropdownWidth, child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: personFilter,
+                    decoration: const InputDecoration(
+                      labelText: 'Person',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                    ),
+                    selectedItemBuilder: (context) => const ['All','Mum','Dad','Imogen','Thomas']
+                      .map((v) => Align(alignment: Alignment.centerLeft, child: Text(v, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
+                    items: const ['All','Mum','Dad','Imogen','Thomas'].map((v) =>
+                      DropdownMenuItem(value: v, child: Text(v, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
+                    onChanged: (v) { if (v != null) setState(() => personFilter = v); },
+                  )),
+                  const SizedBox(height: 12),
+                  SizedBox(width: dropdownWidth, child: DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    value: categoryFilter,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                    ),
+                    selectedItemBuilder: (context) => const [
+                      'All categories','Appointments','School / nursery','Outings','Work','Birthdays','Holidays','Other',
+                    ].map((v) => Align(alignment: Alignment.centerLeft, child: Text(v, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
+                    items: const [
+                      DropdownMenuItem(value: 'all', child: Text('All categories', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'appointment', child: Text('Appointments', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'school/nursery', child: Text('School / nursery', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'outing', child: Text('Outings', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'work', child: Text('Work', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'birthday', child: Text('Birthdays', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'holiday', child: Text('Holidays', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'other', child: Text('Other', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (v) { if (v != null) setState(() => categoryFilter = v); },
+                  )),
+                ]);
+              }),
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(child: Text(_date(selectedDay).toUpperCase(), style: const TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1))),
