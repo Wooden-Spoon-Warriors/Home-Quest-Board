@@ -117,10 +117,10 @@ jobs:
           p = Path("android/app/build.gradle.kts")
           s = p.read_text()
           if "import java.util.Properties" not in s:
-              s = "import java.util.Properties\\n" + s
+              s = "import java.util.Properties\n" + s
 
           if "val signingProperties = Properties()" not in s:
-              m = re.search(r"plugins\\s*\\{[\\s\\S]*?\\n\\}", s)
+              m = re.search(r"plugins\s*\{[\s\S]*?\n\}", s)
               if not m:
                   raise SystemExit("Cannot find Gradle plugins block")
               declarations = """
