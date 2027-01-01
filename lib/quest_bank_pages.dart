@@ -72,23 +72,73 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     return found.isEmpty?0:(found.first['balance'] as num).toInt();
   }
 
+  bool isDateField(String field)=>field.toLowerCase().contains('date')||field.toLowerCase().contains('expiry');
+
+  String displayDate(DateTime? date){
+    if(date==null)return 'Choose date';
+    const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return date.day.toString().padLeft(2,'0')+' '+months[date.month-1]+' '+date.year.toString();
+  }
+
+  Future<DateTime?> chooseDate(DateTime initial)=>showDatePicker(
+    context:context,initialDate:initial,firstDate:DateTime(1900),lastDate:DateTime(2100),
+    builder:(context,child)=>Theme(
+      data:Theme.of(context).copyWith(colorScheme:const ColorScheme.light(
+        primary:forest,onPrimary:paper,surface:paper,onSurface:ink)),
+      child:child!,
+    ),
+  );
+
   Future<Map<String,String>?> form(String title,List<String> fields,{Map<String,String> initial=const {},String? choice,List<String> options=const [],String? selected})async{
     final ctrls={for(final f in fields)f:TextEditingController(text:initial[f]??'')};
+    final dates=<String,DateTime?>{
+      for(final f in fields)if(isDateField(f))f:DateTime.tryParse(initial[f]??''),
+    };
     String? chosen=selected;
     final result=await showDialog<Map<String,String>>(context:context,builder:(d)=>StatefulBuilder(builder:(d,refresh)=>AlertDialog(
       backgroundColor:paper,shape:const RoundedRectangleBorder(borderRadius:BorderRadius.zero,side:BorderSide(color:brass,width:2)),
       title:Text(title,style:const TextStyle(color:ink,fontWeight:FontWeight.bold)),
       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        for(final f in fields)if(f!=choice)Padding(padding:const EdgeInsets.only(bottom:9),child:TextField(
-          controller:ctrls[f],maxLines:f.toLowerCase().contains('description')?3:1,
-          keyboardType:(f.contains('Gold')||f.contains('XP')||f.contains('Price')||f.contains('Stock'))?TextInputType.number:TextInputType.text,
-          decoration:InputDecoration(labelText:f))),
+        for(final f in fields)if(f!=choice)Padding(padding:const EdgeInsets.only(bottom:9),child:
+          isDateField(f)
+            ? InkWell(
+                onTap:()async{
+                  final picked=await chooseDate(dates[f]??DateTime.now());
+                  if(picked!=null)refresh(()=>dates[f]=DateTime(picked.year,picked.month,picked.day));
+                },
+                child:InputDecorator(
+                  decoration:InputDecoration(
+                    labelText:f.replaceAll(RegExp(r'\\s*\\([^)]*\\)'), ''),
+                    suffixIcon:Row(mainAxisSize:MainAxisSize.min,children:[
+                      if(dates[f]!=null)IconButton(
+                        tooltip:'Clear date',icon:const Icon(Icons.clear,color:timber),
+                        onPressed:()=>refresh(()=>dates[f]=null)),
+                      const Icon(Icons.calendar_month,color:forest),const SizedBox(width:12),
+                    ]),
+                  ),
+                  child:Text(displayDate(dates[f]),style:const TextStyle(color:ink)),
+                ),
+              )
+            : TextField(
+                controller:ctrls[f],maxLines:f.toLowerCase().contains('description')?3:1,
+                keyboardType:(f.contains('Gold')||f.contains('XP')||f.contains('Price')||f.contains('Stock'))?TextInputType.number:TextInputType.text,
+                decoration:InputDecoration(labelText:f),
+              ),
+        ),
         if(choice!=null)DropdownButtonFormField<String>(value:chosen,decoration:InputDecoration(labelText:choice),
           items:options.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v)=>refresh(()=>chosen=v)),
       ])),
       actions:[TextButton(onPressed:()=>Navigator.pop(d),child:const Text('CANCEL')),
         ElevatedButton(style:guildButtonStyle,onPressed:(){
-          final values={for(final f in fields)f:ctrls[f]!.text.trim()};
+          final values=<String,String>{};
+          for(final f in fields){
+            if(isDateField(f)){
+              final date=dates[f];
+              values[f]=date==null?'':date.toIso8601String().substring(0,10);
+            }else{
+              values[f]=ctrls[f]!.text.trim();
+            }
+          }
           if(choice!=null)values[choice]=chosen??'';
           if(values[fields.first]!.isNotEmpty)Navigator.pop(d,values);
         },child:const Text('SAVE'))],
@@ -101,12 +151,12 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     if(!isParent||familyId==null)return;
     final options=members.map((m)=>m['display_name'].toString()+' | '+m['user_id'].toString()).toList();
     final mine=options.firstWhere((v)=>v.endsWith(currentUser),orElse:()=>options.isEmpty?'':options.first);
-    final v=await form('Post a new quest',['Quest title','Description','Due date (YYYY-MM-DD)','Gold reward','XP reward','Assignee'],
+    final v=await form('Post a new quest',['Quest title','Description','Due date','Gold reward','XP reward','Assignee'],
       initial:{'Gold reward':'5','XP reward':'10'},choice:'Assignee',options:options,selected:mine);
     if(v==null)return;
     try{
       final assignee=v['Assignee']!.split(' | ').last;
-      final due=v['Due date (YYYY-MM-DD)']!;
+      final due=v['Due date']!;
       await client.from('quests').insert({
         'family_id':familyId,'title':v['Quest title'],'description':v['Description'],
         'assigned_to':assignee,'due_at':due.isEmpty?null:DateTime.parse(due).toIso8601String(),
@@ -128,11 +178,11 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
 
   Future<void> createReward()async{
     if(!isParent||familyId==null)return;
-    final v=await form('Create a market reward',['Reward name','Description','Price in gold','Stock (blank = unlimited)','Expiry (YYYY-MM-DD)','Available to'],
+    final v=await form('Create a market reward',['Reward name','Description','Price in gold','Stock (blank = unlimited)','Expiry','Available to'],
       choice:'Available to',options:const ['Both','Mum','Dad'],selected:'Both');
     if(v==null)return;
     try{
-      final stock=v['Stock (blank = unlimited)']!,expiry=v['Expiry (YYYY-MM-DD)']!;
+      final stock=v['Stock (blank = unlimited)']!,expiry=v['Expiry']!;
       await client.from('market_rewards').insert({
         'family_id':familyId,'title':v['Reward name'],'description':v['Description'],
         'price':int.parse(v['Price in gold']!),'stock':stock.isEmpty?null:int.parse(stock),
