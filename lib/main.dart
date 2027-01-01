@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
@@ -208,8 +209,34 @@ class _FamilySetupPageState extends State<FamilySetupPage> {
   ))));
 }
 
-class GuildHallPage extends StatelessWidget {
+class GuildHallPage extends StatefulWidget {
   const GuildHallPage({super.key});
+  @override
+  State<GuildHallPage> createState() => _GuildHallPageState();
+}
+
+class _GuildHallPageState extends State<GuildHallPage> {
+  late Future<Map<String, dynamic>> _guildDetails;
+
+  @override
+  void initState() {
+    super.initState();
+    _guildDetails = _loadGuildDetails();
+  }
+
+  Future<Map<String, dynamic>> _loadGuildDetails() async {
+    final client = Supabase.instance.client;
+    final userId = client.auth.currentUser!.id;
+    final membership = await client.from('family_members')
+        .select('family_id')
+        .eq('user_id', userId)
+        .single();
+    return await client.from('families')
+        .select('name, invite_code')
+        .eq('id', membership['family_id'])
+        .single();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(body: GuildBackdrop(child: ListView(
     padding: const EdgeInsets.all(12),
@@ -220,6 +247,53 @@ class GuildHallPage extends StatelessWidget {
           style: TextStyle(color: paper, fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 1)),
         Text('TOGETHER, THROUGH EVERY ADVENTURE', style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.1)),
       ])),
+      const SizedBox(height: 12),
+      FutureBuilder<Map<String, dynamic>>(
+        future: _guildDetails,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return ParchmentPanel(child: Text(
+              'Guild details could not be loaded: ${snapshot.error}',
+              style: const TextStyle(color: ink)));
+          }
+          if (!snapshot.hasData) {
+            return const ParchmentPanel(child: Center(
+              child: CircularProgressIndicator(color: forest)));
+          }
+          final guild = snapshot.data!;
+          final code = guild['invite_code']?.toString() ?? '';
+          return ParchmentPanel(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(guild['name']?.toString() ?? 'YOUR GUILD',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              const Text('YOUR FAMILY INVITE CODE',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: timber, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              SelectableText(code,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: ink, fontSize: 25, fontWeight: FontWeight.bold, letterSpacing: 3)),
+              const SizedBox(height: 8),
+              ElevatedButton.icon(
+                style: guildButtonStyle,
+                onPressed: code.isEmpty ? null : () {
+                  Clipboard.setData(ClipboardData(text: code));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Invite code copied')));
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('COPY INVITE CODE')),
+              const Text('Give this code to your wife. She should create her own account, then choose “I already have an invite code” to join your family.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ink, fontSize: 12, height: 1.4)),
+            ],
+          ));
+        },
+      ),
+      const SizedBox(height: 12),
       const SizedBox(height: 12),
       ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
         Center(child: Text('GUILD HALL', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: ink, letterSpacing: 1))),
