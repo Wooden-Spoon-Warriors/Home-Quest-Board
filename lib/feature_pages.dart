@@ -53,7 +53,7 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   void subscribe(String id) {
-    if (!chronicle && !kitchen && !adventures) return;
+    if (!chronicle && !kitchen && !adventures && !heirlooms) return;
     if (channel != null) client.removeChannel(channel!);
     var next = client.channel('family-section-$name-$id');
     if (chronicle) {
@@ -63,7 +63,11 @@ class _SectionPageState extends State<SectionPage> {
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'meal_plans', callback: (_) { if (mounted) load(); })
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'shopping_items', callback: (_) { if (mounted) setState(() {}); });
     } else if (adventures) {
-      next = next.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); });
+      next = next
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); })
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventure_checklist_items', callback: (_) { if (mounted) setState(() {}); });
+    } else if (heirlooms) {
+      next = next.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'child_profiles', callback: (_) { if (mounted) load(); });
     }
     channel = next.subscribe();
   }
