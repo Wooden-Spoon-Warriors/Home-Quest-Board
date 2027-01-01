@@ -379,3 +379,23 @@ grant execute on function public.create_family(text, text) to authenticated;
 grant execute on function public.join_family(text, text) to authenticated;
 grant execute on function public.complete_quest(uuid) to authenticated;
 grant execute on function public.redeem_market_reward(uuid, text) to authenticated;
+
+
+-- Restrict writes that must go through transactional RPCs.
+drop policy if exists "members manage quests" on public.quests;
+create policy "members read quests" on public.quests for select using (public.is_family_member(family_id));
+create policy "parents create quests" on public.quests for insert with check (public.is_family_parent(family_id) and created_by = auth.uid());
+create policy "parents edit open quests" on public.quests for update
+  using (public.is_family_parent(family_id) and status = 'open')
+  with check (public.is_family_parent(family_id) and status = 'open');
+create policy "parents delete open quests" on public.quests for delete
+  using (public.is_family_parent(family_id) and status = 'open');
+
+drop policy if exists "members manage rewards" on public.market_rewards;
+create policy "members read rewards" on public.market_rewards for select using (public.is_family_member(family_id));
+create policy "parents create rewards" on public.market_rewards for insert
+  with check (public.is_family_parent(family_id) and created_by = auth.uid());
+create policy "parents edit rewards" on public.market_rewards for update
+  using (public.is_family_parent(family_id)) with check (public.is_family_parent(family_id));
+create policy "parents delete rewards" on public.market_rewards for delete
+  using (public.is_family_parent(family_id));
