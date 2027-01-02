@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'guild_notifications.dart';
 import 'offline_store.dart';
+import 'offline_sync_banner.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, parchment, guildButtonStyle;
 
 class ChroniclePage extends StatefulWidget {
@@ -407,6 +408,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
                 Text('SELECT A DATE TO VIEW OR ADD EVENTS', style: TextStyle(color: parchment, fontSize: 11)),
 
               ])),
+              OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!),
               const SizedBox(height: 10),
               _monthCalendar(),
               const SizedBox(height: 18),
