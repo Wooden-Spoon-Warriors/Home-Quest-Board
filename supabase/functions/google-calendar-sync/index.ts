@@ -68,6 +68,26 @@ function googleDate(value: any, allDay: boolean) {
   if (!value) return null;
   return allDay ? value.date : value.dateTime;
 }
+function londonDate(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date);
+  const value = (type: string) => parts.find(part => part.type === type)?.value ?? "";
+  return value("year") + "-" + value("month") + "-" + value("day");
+}
+function londonMidnightUtc(date: string) {
+  const [year, month, day] = date.split("-").map(Number);
+  const utcGuess = Date.UTC(year, month - 1, day);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(utcGuess));
+  const value = (type: string) => Number(parts.find(part => part.type === type)?.value ?? 0);
+  const localAsUtc = Date.UTC(value("year"), value("month") - 1, value("day"),
+    value("hour"), value("minute"), value("second"));
+  return new Date(utcGuess - (localAsUtc - utcGuess));
+}
+
 function eventPayload(row: Record<string, any>) {
   const allDay = row.all_day === true;
   const start = new Date(row.starts_at);
@@ -87,8 +107,8 @@ function eventPayload(row: Record<string, any>) {
       : { useDefault: false, overrides: [{ method: "popup", minutes: Number(row.reminder_minutes) }] },
   };
   if (allDay) {
-    const startDate = start.toISOString().slice(0, 10);
-    const endDate = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) + 86400000)
+    const startDate = londonDate(start);
+    const endDate = new Date(londonMidnightUtc(londonDate(end)).getTime() + 86400000)
       .toISOString().slice(0, 10);
     payload.start = { date: startDate };
     payload.end = { date: endDate };
@@ -104,8 +124,8 @@ function localEventFromGoogle(event: any, familyId: string, createdBy: string) {
   const end = googleDate(event.end, allDay);
   if (!start || !end) return null;
   const props = event.extendedProperties?.private ?? {};
-  const startDate = allDay ? new Date(start + "T00:00:00.000Z") : new Date(start);
-  const endDate = allDay ? new Date(new Date(end + "T00:00:00.000Z").getTime() - 1000) : new Date(end);
+  const startDate = allDay ? londonMidnightUtc(start) : new Date(start);
+  const endDate = allDay ? new Date(londonMidnightUtc(end).getTime() - 1000) : new Date(end);
   return {
     id: props.familyGuildEventId || crypto.randomUUID(),
     family_id: familyId,
