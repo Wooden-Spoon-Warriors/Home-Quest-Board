@@ -388,19 +388,50 @@ class OfflineStore {
     final client = Supabase.instance.client;
     if (client.auth.currentUser?.id != userId) return;
     try {
-      await client.functions.invoke('google-calendar-sync', body: {'action': 'sync'});
+      final response = await client.functions.invoke(
+        'google-calendar-sync', body: {'action': 'sync'});
+      final data = Map<String, dynamic>.from(response.data as Map);
+      final results = (data['results'] as List? ?? [])
+          .whereType<Map>()
+          .map((result) => Map<String, dynamic>.from(result))
+          .toList();
+      if (results.isEmpty) {
+        throw StateError(data['error']?.toString() ??
+            'Google Calendar returned no sync results.');
+      }
+      final failed = results.where((result) => result['error'] != null).toList();
+      if (data['success'] != true || failed.isNotEmpty) {
+        throw StateError(failed.isNotEmpty
+            ? failed.map((result) => result['error'].toString()).join('; ')
+            : 'Google Calendar sync did not complete successfully.');
+      }
+
+      final skipped = results.where((result) => result['skipped'] == true).toList();
       final previous = await readSyncStatus(userId);
+      final attemptedAt = DateTime.now().toUtc().toIso8601String();
+      if (skipped.isNotEmpty) {
+        await _writeSyncStatus(userId, {
+          ...previous,
+          'google_attempted_at': attemptedAt,
+          'google_skipped_reason': skipped
+              .map((result) => result['reason']?.toString() ?? 'Sync skipped.')
+              .join('; '),
+        });
+        return;
+      }
       await _writeSyncStatus(userId, {
         ...previous,
-        'google_last_success_at': DateTime.now().toUtc().toIso8601String(),
+        'google_last_success_at': attemptedAt,
         'google_error': null,
-        'google_attempted_at': DateTime.now().toUtc().toIso8601String(),
+        'google_skipped_reason': null,
+        'google_attempted_at': attemptedAt,
       });
     } catch (error) {
       final previous = await readSyncStatus(userId);
       await _writeSyncStatus(userId, {
         ...previous,
         'google_error': error.toString(),
+        'google_skipped_reason': null,
         'google_attempted_at': DateTime.now().toUtc().toIso8601String(),
       });
     }
