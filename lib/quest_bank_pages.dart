@@ -33,7 +33,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
       currentUser=user.id;
       final store=OfflineStore.instance;
       String? id;
-      String role='parent';
+      String role='offline';
       try{
         final m=await client.from('family_members').select('family_id,role').eq('user_id',user.id).single();
         id=m['family_id'].toString();role=m['role'].toString();
