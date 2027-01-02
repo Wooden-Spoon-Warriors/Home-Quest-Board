@@ -92,3 +92,34 @@ comment on table public.google_calendar_event_tombstones is
   'Server-only outbound deletion queue for events removed from the Family Guild.';
 comment on table public.google_calendar_sync_conflicts is
   'Server-only snapshots of simultaneous local and Google Calendar edits.';
+
+
+-- Atomic family-level sync lease prevents overlapping cron/app sync requests.
+create or replace function public.acquire_family_google_calendar_sync_lock(
+  p_family_id uuid,
+  p_lock_until timestamptz
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  acquired boolean := false;
+begin
+  insert into public.family_google_calendar_state (family_id, sync_lock_until)
+  values (p_family_id, p_lock_until)
+  on conflict (family_id) do update
+    set sync_lock_until = excluded.sync_lock_until,
+        updated_at = now()
+    where public.family_google_calendar_state.sync_lock_until is null
+       or public.family_google_calendar_state.sync_lock_until < now()
+  returning true into acquired;
+  return coalesce(acquired, false);
+end;
+$$;
+
+revoke all on function public.acquire_family_google_calendar_sync_lock(uuid, timestamptz)
+  from public, anon, authenticated;
+grant execute on function public.acquire_family_google_calendar_sync_lock(uuid, timestamptz)
+  to service_role;
