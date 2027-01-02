@@ -104,16 +104,37 @@ class OfflineStore {
     Map<String, dynamic>? base,
   }) async {
     final queue = await _readQueue(userId, familyId);
-    // Coalesce repeated edits to a locally-created row into its original insert.
-    final existingInsert = queue.where((item) =>
-        item['id'] == id && item['table'] == table && item['operation'] == 'insert' &&
+    final previous = queue.where((item) =>
+        item['id'] == id && item['table'] == table &&
         item['status'] == 'pending').toList();
-    if (existingInsert.isNotEmpty && operation == 'update') {
-      existingInsert.last['data'] = data;
-      await _writeQueue(userId, familyId, queue);
-    } else if (existingInsert.isNotEmpty && operation == 'delete') {
-      queue.removeWhere((item) => item['id'] == id && item['table'] == table);
-      await _writeQueue(userId, familyId, queue);
+    if (previous.isNotEmpty) {
+      final last = previous.last;
+      if (last['operation'] == 'insert' && operation == 'delete') {
+        queue.removeWhere((item) => item['id'] == id && item['table'] == table);
+      } else if (last['operation'] == 'insert' && operation == 'update') {
+        last['data'] = <String, dynamic>{
+          ...Map<String, dynamic>.from(last['data'] as Map),
+          ...?data,
+        };
+        await _writeQueue(userId, familyId, queue);
+      } else if (last['operation'] == 'update' && operation == 'update') {
+        last['data'] = <String, dynamic>{
+          ...Map<String, dynamic>.from(last['data'] as Map),
+          ...?data,
+        };
+        await _writeQueue(userId, familyId, queue);
+      } else if (last['operation'] == 'update' && operation == 'delete') {
+        last['operation'] = 'delete';
+        last['data'] = null;
+        await _writeQueue(userId, familyId, queue);
+      } else {
+        queue.add({
+          'queue_id': newId(), 'table': table, 'operation': operation, 'id': id,
+          'data': data, 'base': base, 'status': 'pending',
+          'queued_at': DateTime.now().toUtc().toIso8601String(),
+        });
+        await _writeQueue(userId, familyId, queue);
+      }
     } else {
       queue.add({
         'queue_id': newId(), 'table': table, 'operation': operation, 'id': id,
@@ -196,6 +217,7 @@ class OfflineStore {
             final base = Map<String, dynamic>.from(item['base'] as Map? ?? {});
             if (remote == null || !_same(Map<String, dynamic>.from(remote), base)) {
               item['status'] = 'conflict';
+              item['server'] = remote == null ? null : Map<String, dynamic>.from(remote);
               item['conflict_at'] = DateTime.now().toUtc().toIso8601String();
               changed = true;
               continue;
