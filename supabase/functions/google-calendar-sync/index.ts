@@ -186,6 +186,7 @@ async function syncFamily(admin: any, familyId: string) {
     const encodedCalendar = encodeURIComponent(calendarId);
     let syncToken = existingState?.calendar_id === calendarId ? existingState?.sync_token ?? null : null;
     let fullSync = !syncToken;
+    let resetAfter410 = false;
     let pages: any[] = [];
     let pageToken: string | null = null;
     let nextSyncToken: string | null = null;
@@ -210,6 +211,7 @@ async function syncFamily(admin: any, familyId: string) {
       if ((error as any).status !== 410 || fullSync) throw error;
       syncToken = null;
       fullSync = true;
+      resetAfter410 = true;
       await readChanges(false);
     }
 
@@ -294,6 +296,26 @@ async function syncFamily(admin: any, familyId: string) {
         }).eq("id", existing.id);
         if (error) throw error;
         updated++;
+      }
+    }
+
+    if (resetAfter410) {
+      const returnedIds = new Set(pages.filter(event => event.status !== "cancelled").map(event => String(event.id)));
+      const { data: mappedRows, error: mappedError } = await admin.from("family_events")
+        .select("*").eq("family_id", familyId).not("google_event_id", "is", null);
+      if (mappedError) throw mappedError;
+      for (const row of mappedRows ?? []) {
+        if (returnedIds.has(String(row.google_event_id))) continue;
+        const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
+          .eq("family_id", familyId).eq("family_event_id", row.id).is("resolved_at", null).maybeSingle();
+        if (!prior) {
+          await admin.from("google_calendar_sync_conflicts").insert({
+            family_id: familyId, family_event_id: row.id,
+            local_snapshot: row,
+            google_snapshot: { id: row.google_event_id, status: "missing" },
+          });
+        }
+        conflicts++;
       }
     }
 
@@ -419,7 +441,7 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     const payload = eventPayload(event);
     let remote: any;
     const latestRemote = conflict.google_snapshot;
-    if (remoteId && latestRemote?.status !== "cancelled") {
+    if (remoteId && latestRemote?.status !== "cancelled" && latestRemote?.status !== "missing") {
       remote = await googleRequest(token, "/calendars/" + calendar + "/events/" + encodeURIComponent(remoteId), {
         method: "PATCH",
         headers: latestRemote?.etag ? { "If-Match": latestRemote.etag } : {},
@@ -437,7 +459,7 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     }).eq("id", event.id);
   } else {
     const remote = conflict.google_snapshot;
-    if (!remote || !remote.id || remote.status === "cancelled") {
+    if (!remote || !remote.id || remote.status === "cancelled" || remote.status === "missing") {
       if (event) await admin.from("family_events").delete().eq("id", event.id);
     } else {
       const mapped = localEventFromGoogle(remote, familyId, state.calendar_owner_user_id);
