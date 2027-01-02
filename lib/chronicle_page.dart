@@ -296,13 +296,12 @@ class _ChroniclePageState extends State<ChroniclePage> {
       }
       final rows = await client.from('family_members').select('user_id,display_name')
           .eq('family_id', familyId!).eq('role', 'parent');
-      final parents = List<Map<String, dynamic>>.from(rows)
-          .where((m) => m['user_id']?.toString() != currentUser).toList();
+      final parents = List<Map<String, dynamic>>.from(rows);
       if (parents.isEmpty) {
-        _message('There is no other parent in this family to assign the quest to.');
+        _message('There are no parents in this family to assign the quest to.');
         return;
       }
-      String assignee = parents.first['user_id'].toString();
+      String assignee = currentUser;
       final gold = TextEditingController(text: '10');
       final xp = TextEditingController(text: '10');
       final result = await showDialog<Map<String, dynamic>>(
@@ -318,7 +317,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: assignee,
-              decoration: const InputDecoration(labelText: 'Assign to the other parent'),
+              decoration: const InputDecoration(labelText: 'Assign quest to'),
               items: parents.map((m) => DropdownMenuItem<String>(
                 value: m['user_id'].toString(), child: Text(m['display_name']?.toString() ?? 'Parent'))).toList(),
               onChanged: (v) { if (v != null) refresh(() => assignee = v); },
@@ -364,7 +363,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
       };
       try {
         await client.from('quests').insert(quest);
-        _message('Quest created and assigned to the other parent.');
+        _message('Quest created and assigned.');
       } catch (e) {
         final check = await client.from('quests').select('id')
             .eq('family_id', familyId!).eq('source_event_id', eventId).maybeSingle();
