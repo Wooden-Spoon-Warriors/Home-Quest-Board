@@ -170,31 +170,25 @@ async function syncFamily(admin: any, familyId: string) {
   if (stateError) throw stateError;
 
   try {
-    const accessTokens: Array<{ userId: string; email: string; token: string }> = [];
-    for (const connection of connections) {
-      try {
-        const refresh = await decryptToken(connection.refresh_token_ciphertext, connection.refresh_token_iv);
-        accessTokens.push({
-          userId: connection.user_id,
-          email: connection.google_email,
-          token: await refreshAccessToken(refresh),
-        });
-      } catch (error) {
-        console.error("Could not refresh Google connection for", connection.google_email, error);
-      }
-    }
-    if (!accessTokens.length) throw new Error("All connected Google accounts need to be reconnected.");
-
-    let calendarId = existingState?.calendar_id ?? null;
-    let calendarOwner = existingState?.calendar_owner_user_id ?? null;
-    let token = calendarOwner
-      ? accessTokens.find(x => x.userId === calendarOwner)?.token ?? null
-      : null;
-    if (calendarId && !token) {
+    const calendarIdFromState = existingState?.calendar_id ?? null;
+    const calendarOwnerFromState = existingState?.calendar_owner_user_id ?? null;
+    const ownerConnection = calendarOwnerFromState
+      ? connections.find((connection: any) => connection.user_id === calendarOwnerFromState)
+      : connections[0];
+    if (!ownerConnection) {
       throw new Error("The parent who created the shared calendar must reconnect their Google account.");
     }
+    let token: string;
+    try {
+      token = await refreshAccessToken(await decryptToken(
+        ownerConnection.refresh_token_ciphertext, ownerConnection.refresh_token_iv));
+    } catch (_) {
+      throw new Error("The parent who created the shared calendar must reconnect their Google account.");
+    }
+
+    let calendarId = calendarIdFromState;
+    let calendarOwner = calendarOwnerFromState ?? ownerConnection.user_id;
     if (!calendarId) {
-      token = accessTokens[0].token;
       const created = await googleRequest(token, "/calendars", {
         method: "POST",
         body: JSON.stringify({
@@ -204,7 +198,7 @@ async function syncFamily(admin: any, familyId: string) {
         }),
       });
       calendarId = String(created.id);
-      calendarOwner = accessTokens.find(x => x.token === token)?.userId ?? accessTokens[0].userId;
+      calendarOwner = ownerConnection.user_id;
       const { error } = await admin.from("family_google_calendar_state").upsert({
         family_id: familyId, calendar_id: calendarId, calendar_name: "The Family Guild",
         calendar_owner_user_id: calendarOwner, sync_lock_until: lockUntil,
