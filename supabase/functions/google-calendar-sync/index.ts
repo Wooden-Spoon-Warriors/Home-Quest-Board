@@ -187,8 +187,14 @@ async function syncFamily(admin: any, familyId: string) {
 
     let calendarId = existingState?.calendar_id ?? null;
     let calendarOwner = existingState?.calendar_owner_user_id ?? null;
-    let token = accessTokens.find(x => x.userId === calendarOwner)?.token ?? accessTokens[0].token;
+    let token = calendarOwner
+      ? accessTokens.find(x => x.userId === calendarOwner)?.token ?? null
+      : null;
+    if (calendarId && !token) {
+      throw new Error("The parent who created the shared calendar must reconnect their Google account.");
+    }
     if (!calendarId) {
+      token = accessTokens[0].token;
       const created = await googleRequest(token, "/calendars", {
         method: "POST",
         body: JSON.stringify({
@@ -448,18 +454,17 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     .select("user_id, refresh_token_ciphertext, refresh_token_iv")
     .eq("family_id", familyId);
   if (connectionError) throw connectionError;
-  let token: string | null = null;
-  const orderedConnections = [...(connections ?? [])].sort((a: any, b: any) =>
-    a.user_id === state.calendar_owner_user_id ? -1 : b.user_id === state.calendar_owner_user_id ? 1 : 0);
-  for (const connection of orderedConnections) {
-    try {
-      token = await refreshAccessToken(await decryptToken(connection.refresh_token_ciphertext, connection.refresh_token_iv));
-      break;
-    } catch (_) { /* Try another authorised family connection. */ }
+  const ownerConnection = (connections ?? []).find((connection: any) =>
+    connection.user_id === state.calendar_owner_user_id);
+  if (!ownerConnection) throw new Error("The parent who created the shared calendar must reconnect their Google account.");
+  let token: string;
+  try {
+    token = await refreshAccessToken(await decryptToken(
+      ownerConnection.refresh_token_ciphertext, ownerConnection.refresh_token_iv));
+  } catch (_) {
+    throw new Error("The parent who created the shared calendar must reconnect their Google account.");
   }
-  if (!token) throw new Error("A connected Google account must reconnect.");
-  const createdBy = state.calendar_owner_user_id ?? orderedConnections[0]?.user_id;
-  if (!createdBy) throw new Error("No connected family account is available to own imported events.");
+  const createdBy = state.calendar_owner_user_id as string;
   const calendar = encodeURIComponent(state.calendar_id);
   const latestRemote = conflict.google_snapshot;
   if (choice === "keep_local") {
