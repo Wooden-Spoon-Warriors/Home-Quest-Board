@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { hasTimestampChanged } from "./sync_change_detection.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -253,7 +254,7 @@ async function syncFamily(admin: any, familyId: string) {
       if (pendingDelete && remote.status !== "cancelled") {
         const baseline = new Date(pendingDelete.local_snapshot?.google_synced_at ?? 0).getTime();
         const remoteTime = new Date(remote.updated ?? 0).getTime();
-        if (remoteTime > baseline + 1000) {
+        if (hasTimestampChanged(remote.updated, pendingDelete.local_snapshot?.google_synced_at)) {
           const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
             .eq("family_id", familyId).eq("family_event_id", pendingDelete.local_snapshot.id).is("resolved_at", null).maybeSingle();
           if (!prior) {
@@ -273,7 +274,7 @@ async function syncFamily(admin: any, familyId: string) {
         if (existing) {
           const localTime = new Date(existing.updated_at ?? existing.created_at ?? 0).getTime();
           const lastSync = new Date(existing.google_synced_at ?? 0).getTime();
-          if (localTime > lastSync + 1000) {
+          if (hasTimestampChanged(existing.updated_at ?? existing.created_at, existing.google_synced_at)) {
             const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
               .eq("family_id", familyId).eq("family_event_id", existing.id).is("resolved_at", null).maybeSingle();
             if (!prior) {
@@ -301,8 +302,8 @@ async function syncFamily(admin: any, familyId: string) {
       const localTime = new Date(existing.updated_at ?? existing.created_at ?? 0).getTime();
       const lastSync = new Date(existing.google_synced_at ?? 0).getTime();
       const remoteTime = new Date(remote.updated ?? 0).getTime();
-      const localChanged = localTime > lastSync + 1000;
-      const remoteChanged = remoteTime > lastSync + 1000;
+      const localChanged = hasTimestampChanged(existing.updated_at ?? existing.created_at, existing.google_synced_at);
+      const remoteChanged = hasTimestampChanged(remote.updated, existing.google_synced_at);
       if (localChanged && remoteChanged) {
         const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
           .eq("family_id", familyId).eq("family_event_id", existing.id).is("resolved_at", null).maybeSingle();
@@ -355,7 +356,7 @@ async function syncFamily(admin: any, familyId: string) {
     for (const row of (localRows ?? [])) {
       const localTime = new Date(row.updated_at ?? row.created_at ?? 0).getTime();
       const lastSync = new Date(row.google_synced_at ?? 0).getTime();
-      if (row.google_event_id && localTime <= lastSync + 1000) continue;
+      if (row.google_event_id && !hasTimestampChanged(row.updated_at ?? row.created_at, row.google_synced_at)) continue;
       const { data: unresolved } = await admin.from("google_calendar_sync_conflicts").select("id")
         .eq("family_id", familyId).eq("family_event_id", row.id).is("resolved_at", null).maybeSingle();
       if (unresolved) continue;
