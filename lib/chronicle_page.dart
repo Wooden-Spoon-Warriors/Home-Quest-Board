@@ -15,6 +15,8 @@ class ChroniclePage extends StatefulWidget {
 class _ChroniclePageState extends State<ChroniclePage> {
   final client = Supabase.instance.client;
   String? familyId;
+  String currentUser = '';
+  bool isParent = false;
   List<Map<String, dynamic>> events = [];
   bool loading = true;
   String? error;
@@ -47,15 +49,21 @@ class _ChroniclePageState extends State<ChroniclePage> {
       final user = client.auth.currentUser;
       if (user == null) throw Exception('You are signed out.');
       final store = OfflineStore.instance;
+      currentUser = user.id;
       String? id;
+      String role = 'member';
       try {
-        final member = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
+        final member = await client.from('family_members').select('family_id,role').eq('user_id', user.id).single();
         id = member['family_id'].toString();
+        role = member['role']?.toString() ?? 'member';
         await store.saveFamilyId(user.id, id);
       } catch (e) {
         if (!store.isNetworkFailure(e)) rethrow;
         id = await store.readFamilyId(user.id);
         if (id == null) rethrow;
+        final cachedMembers = await store.readRows(user.id, id, 'family_members') ?? [];
+        final mine = cachedMembers.where((m) => m['user_id']?.toString() == user.id);
+        if (mine.isNotEmpty) role = mine.first['role']?.toString() ?? 'member';
       }
       store.startAutomaticSync(user.id, id);
       await store.syncPending(user.id, id);
@@ -71,7 +79,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
         if (loaded.isEmpty && await store.lastSavedAt(user.id, id, 'family_events') == null) rethrow;
       }
       if (!mounted) return;
-      setState(() { familyId = id; events = loaded; loading = false; error = null; });
+      setState(() { familyId = id; isParent = role == 'parent'; events = loaded; loading = false; error = null; });
       await GuildNotifications.instance.syncEvents(events);
       if (channel == null) {
         channel = client.channel('chronicle-' + id).onPostgresChanges(
@@ -275,6 +283,104 @@ class _ChroniclePageState extends State<ChroniclePage> {
     } catch (e) { _message('Could not save event: ' + e.toString()); }
   }
 
+  Future<void> turnEventIntoQuest(Map<String, dynamic> event) async {
+    if (!isParent || familyId == null) return;
+    final eventId = event['id']?.toString();
+    if (eventId == null || eventId.isEmpty) return;
+    try {
+      final existing = await client.from('quests').select('id')
+          .eq('family_id', familyId!).eq('source_event_id', eventId).maybeSingle();
+      if (existing != null) {
+        _message('This Chronicle event has already been turned into a quest.');
+        return;
+      }
+      final rows = await client.from('family_members').select('user_id,display_name')
+          .eq('family_id', familyId!).eq('role', 'parent');
+      final parents = List<Map<String, dynamic>>.from(rows)
+          .where((m) => m['user_id']?.toString() != currentUser).toList();
+      if (parents.isEmpty) {
+        _message('There is no other parent in this family to assign the quest to.');
+        return;
+      }
+      String assignee = parents.first['user_id'].toString();
+      final gold = TextEditingController(text: '10');
+      final xp = TextEditingController(text: '10');
+      final result = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(builder: (context, refresh) => AlertDialog(
+          backgroundColor: paper,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero, side: BorderSide(color: brass, width: 2)),
+          title: const Text('Turn event into a quest', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(event['title']?.toString() ?? 'Family event', style: const TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 17)),
+            const SizedBox(height: 5),
+            Text(event['starts_at'] == null ? 'No due date' : 'Due: ' + _date(DateTime.parse(event['starts_at'].toString()).toLocal()), style: const TextStyle(color: timber)),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              value: assignee,
+              decoration: const InputDecoration(labelText: 'Assign to the other parent'),
+              items: parents.map((m) => DropdownMenuItem<String>(
+                value: m['user_id'].toString(), child: Text(m['display_name']?.toString() ?? 'Parent'))).toList(),
+              onChanged: (v) { if (v != null) refresh(() => assignee = v); },
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: gold, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Gold reward')),
+            const SizedBox(height: 8),
+            TextField(controller: xp, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'XP reward')),
+          ])),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('CANCEL')),
+            ElevatedButton(style: guildButtonStyle, onPressed: () {
+              final goldValue = int.tryParse(gold.text.trim());
+              final xpValue = int.tryParse(xp.text.trim());
+              if (goldValue == null || xpValue == null || goldValue < 0 || xpValue < 0) {
+                _message('Enter valid non-negative whole numbers for gold and XP.');
+                return;
+              }
+              Navigator.pop(dialog, {'assigned_to': assignee, 'gold_reward': goldValue, 'xp_reward': xpValue});
+            }, child: const Text('CREATE QUEST')),
+          ],
+        )),
+      );
+      gold.dispose();
+      xp.dispose();
+      if (result == null) return;
+      final start = event['starts_at'] == null ? null : DateTime.tryParse(event['starts_at'].toString());
+      final notes = (event['notes'] ?? '').toString().trim();
+      final location = (event['location'] ?? '').toString().trim();
+      final description = [if (notes.isNotEmpty) notes, if (location.isNotEmpty) 'Location: ' + location].join('\n');
+      final quest = <String, dynamic>{
+        'id': OfflineStore.instance.newId(),
+        'family_id': familyId,
+        'title': event['title']?.toString() ?? 'Family event',
+        'description': description,
+        'assigned_to': result['assigned_to'],
+        'due_at': start?.toIso8601String(),
+        'gold_reward': result['gold_reward'],
+        'xp_reward': result['xp_reward'],
+        'gold_destination': 'personal',
+        'source_event_id': eventId,
+        'created_by': currentUser,
+      };
+      try {
+        await client.from('quests').insert(quest);
+        _message('Quest created and assigned to the other parent.');
+      } catch (e) {
+        final check = await client.from('quests').select('id')
+            .eq('family_id', familyId!).eq('source_event_id', eventId).maybeSingle();
+        if (check != null) {
+          _message('This Chronicle event has already been turned into a quest.');
+        } else if (OfflineStore.instance.isNetworkFailure(e)) {
+          _message('Could not create the quest while offline. Reconnect and try again.');
+        } else {
+          rethrow;
+        }
+      }
+    } catch (e) {
+      _message('Could not turn event into a quest: ' + e.toString());
+    }
+  }
+
   Future<void> deleteEvent(Map<String, dynamic> event) async {
     final yes = await showDialog<bool>(context: context, builder: (d) => AlertDialog(
       backgroundColor: paper, title: const Text('Delete event?', style: TextStyle(color: ink)),
@@ -397,9 +503,11 @@ class _ChroniclePageState extends State<ChroniclePage> {
       PopupMenuButton<String>(icon: const Icon(Icons.more_vert, color: timber), onSelected: (v) {
         if (v == 'edit') saveEvent(e);
         if (v == 'delete') deleteEvent(e);
-      }, itemBuilder: (_) => const [
-        PopupMenuItem(value: 'edit', child: Text('Edit event')),
-        PopupMenuItem(value: 'delete', child: Text('Delete event')),
+        if (v == 'quest') turnEventIntoQuest(e);
+      }, itemBuilder: (_) => [
+        if (isParent) const PopupMenuItem(value: 'quest', child: Text('Turn into parent quest')),
+        const PopupMenuItem(value: 'edit', child: Text('Edit event')),
+        const PopupMenuItem(value: 'delete', child: Text('Delete event')),
       ]),
     ])));
   }
