@@ -188,6 +188,10 @@ async function syncFamily(admin: any, familyId: string) {
 
     let calendarId = calendarIdFromState;
     let calendarOwner = calendarOwnerFromState ?? ownerConnection.user_id;
+    if (calendarId && existingState?.calendar_owner_google_email &&
+        String(ownerConnection.google_email).toLowerCase() !== String(existingState.calendar_owner_google_email).toLowerCase()) {
+      throw new Error("The connected Google account is not the account that owns this shared calendar. Reconnect the original owner account.");
+    }
     if (!calendarId) {
       const created = await googleRequest(token, "/calendars", {
         method: "POST",
@@ -201,7 +205,8 @@ async function syncFamily(admin: any, familyId: string) {
       calendarOwner = ownerConnection.user_id;
       const { error } = await admin.from("family_google_calendar_state").upsert({
         family_id: familyId, calendar_id: calendarId, calendar_name: "The Family Guild",
-        calendar_owner_user_id: calendarOwner, sync_lock_until: lockUntil,
+        calendar_owner_user_id: calendarOwner, calendar_owner_google_email: ownerConnection.google_email,
+        sync_lock_until: lockUntil,
         updated_at: new Date().toISOString(),
       });
       if (error) throw error;
@@ -441,7 +446,7 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     .select("*").eq("id", conflict.family_event_id).eq("family_id", familyId).maybeSingle();
   if (eventError) throw eventError;
   const { data: state, error: stateError } = await admin.from("family_google_calendar_state")
-    .select("calendar_id, calendar_owner_user_id").eq("family_id", familyId).maybeSingle();
+    .select("calendar_id, calendar_owner_user_id, calendar_owner_google_email").eq("family_id", familyId).maybeSingle();
   if (stateError) throw stateError;
   if (!state?.calendar_id) throw new Error("The shared Google Calendar has not been created yet.");
   const { data: connections, error: connectionError } = await admin.from("google_calendar_connections")
@@ -451,6 +456,10 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
   const ownerConnection = (connections ?? []).find((connection: any) =>
     connection.user_id === state.calendar_owner_user_id);
   if (!ownerConnection) throw new Error("The parent who created the shared calendar must reconnect their Google account.");
+  if (state.calendar_owner_google_email &&
+      String(ownerConnection.google_email).toLowerCase() !== String(state.calendar_owner_google_email).toLowerCase()) {
+    throw new Error("Reconnect the original Google account that owns this shared calendar.");
+  }
   let token: string;
   try {
     token = await refreshAccessToken(await decryptToken(
