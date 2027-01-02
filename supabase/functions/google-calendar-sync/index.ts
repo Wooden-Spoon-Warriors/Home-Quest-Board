@@ -387,10 +387,11 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     const remoteId = event.google_event_id;
     const payload = eventPayload(event);
     let remote: any;
-    if (remoteId) {
+    const latestRemote = conflict.google_snapshot;
+    if (remoteId && latestRemote?.status !== "cancelled") {
       remote = await googleRequest(token, "/calendars/" + calendar + "/events/" + encodeURIComponent(remoteId), {
         method: "PATCH",
-        headers: event.google_etag ? { "If-Match": event.google_etag } : {},
+        headers: latestRemote?.etag ? { "If-Match": latestRemote.etag } : {},
         body: JSON.stringify(payload),
       });
     } else {
