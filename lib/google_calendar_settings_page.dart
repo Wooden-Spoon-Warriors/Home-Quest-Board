@@ -287,6 +287,7 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         const SizedBox(height: 8),
         Text('Last successful Google sync: ${_syncStatus['google_last_success_at'] ?? 'Not recorded'}', style: const TextStyle(color: ink, fontSize: 12)),
         if (_syncStatus['google_error'] != null) Text('Last sync error: ${_syncStatus['google_error']}', style: const TextStyle(color: Color(0xFF8B1E16), fontSize: 12)),
+        if (_syncStatus['google_skipped_reason'] != null) Text('Last sync skipped: ${_syncStatus['google_skipped_reason']}', style: const TextStyle(color: ink, fontSize: 12)),
         const SizedBox(height: 6),
         const Text('Automatic app sync runs while the app is open. Google Calendar server scheduling must be enabled separately in Supabase for sync while the app is closed.', style: TextStyle(color: ink, fontSize: 12)),
       ])),
