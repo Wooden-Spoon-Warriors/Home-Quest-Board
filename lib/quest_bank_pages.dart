@@ -236,17 +236,35 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     if(v==null)return;
     try{
       final stock=v['Stock (blank = unlimited)']!,expiry=v['Expiry']!;
-      await client.from('market_rewards').insert({
+      final data=<String,dynamic>{
+        'id':OfflineStore.instance.newId(),
         'family_id':familyId,'title':v['Reward name'],'description':v['Description'],
         'price':int.parse(v['Price in gold']!),'stock':stock.isEmpty?null:int.parse(stock),
         'expires_at':expiry.isEmpty?null:DateTime.parse(expiry).toIso8601String(),
         'target':v['Available to']!.toLowerCase(),'created_by':currentUser,
-      });await load();
+      };
+      try{await client.from('market_rewards').insert(data);}
+      catch(e){
+        if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
+        await OfflineStore.instance.queueMutation(userId:currentUser,familyId:familyId!,
+          table:'market_rewards',operation:'insert',id:data['id'].toString(),data:data);
+        message('Reward listing saved on this device. It will sync when online.');
+      }
+      await load();
     }catch(e){message('Could not create reward: '+e.toString());}
   }
   Future<void> toggleReward(Map<String,dynamic> r)async{
-    try{await client.from('market_rewards').update({'available':r['available']!=true}).eq('id',r['id']);await load();}
-    catch(e){message('Could not update listing: '+e.toString());}
+    try{
+      try{await client.from('market_rewards').update({'available':r['available']!=true}).eq('id',r['id']);}
+      catch(e){
+        if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
+        await OfflineStore.instance.queueMutation(userId:currentUser,familyId:familyId!,
+          table:'market_rewards',operation:'update',id:r['id'].toString(),
+          data:{'available':r['available']!=true},base:r);
+        message('Reward listing change saved on this device. It will sync when online.');
+      }
+      await load();
+    }catch(e){message('Could not update listing: '+e.toString());}
   }
   Future<void> redeem(Map<String,dynamic> r,String type)async{
     try{await client.rpc('redeem_market_reward',params:{'reward_id_input':r['id'],'account_type_input':type});await load();message('Reward redeemed. Gold deducted.');}
