@@ -108,12 +108,12 @@ create or replace function public.set_family_event_updated_at()
 returns trigger
 language plpgsql
 set search_path = ''
-as $
+as $set_updated_at$
 begin
   new.updated_at = now();
   return new;
 end;
-$;
+$set_updated_at$;
 
 drop trigger if exists family_events_set_updated_at on public.family_events;
 create trigger family_events_set_updated_at
