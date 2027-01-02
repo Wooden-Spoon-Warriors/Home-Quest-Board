@@ -44,11 +44,13 @@ class _SectionPageState extends State<SectionPage> {
             .select('family_id').eq('user_id', user.id).single();
         id = membership['family_id'].toString();
         await store.saveFamilyId(user.id, id);
-      } catch (_) {
+      } catch (e) {
+        if (!store.isNetworkFailure(e)) rethrow;
         id = await store.readFamilyId(user.id);
         if (id == null) rethrow;
       }
       final table = chronicle ? 'family_events' : kitchen ? 'meal_plans' : heirlooms ? 'child_profiles' : adventures ? 'adventures' : '';
+      store.startAutomaticSync(user.id, id);
       await store.syncPending(user.id, id);
       List<Map<String, dynamic>> data = [];
       if (table.isNotEmpty) {
@@ -59,7 +61,8 @@ class _SectionPageState extends State<SectionPage> {
           else data = await query.order('created_at');
           data = await store.overlayPending(user.id, id, table, data);
           await store.saveRows(user.id, id, table, data);
-        } catch (_) {
+        } catch (e) {
+          if (!store.isNetworkFailure(e)) rethrow;
           data = await store.readRows(user.id, id, table) ?? [];
           if (data.isEmpty && await store.lastSavedAt(user.id, id, table) == null) rethrow;
         }
