@@ -23,6 +23,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Set up Deno for Edge Function validation
         uses: denoland/setup-deno@v2
+      # Keep both server-side calendar functions type-checked before the Android build.
       - name: Type-check Google Calendar Edge Functions
         run: |
           deno check supabase/functions/google-calendar-connect/index.ts
