@@ -226,7 +226,11 @@ class OfflineStore {
         message.contains('connection refused') ||
         message.contains('connection reset') ||
         message.contains('timed out') ||
+        message.contains('timeoutexception') ||
         message.contains('clientexception') ||
+        message.contains('failed to fetch') ||
+        message.contains('network request failed') ||
+        message.contains('connection closed before full header') ||
         message.contains('xmlhttprequest error') ||
         message.contains('no address associated with hostname');
   }
