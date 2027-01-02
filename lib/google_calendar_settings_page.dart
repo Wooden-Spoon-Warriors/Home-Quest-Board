@@ -98,6 +98,9 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
           _calendarId = result['calendarId']?.toString();
           _syncMessage = 'Sync complete. Imported: $imported · Updated: $updated · Deleted: $deleted · Conflicts: $conflicts';
         });
+        await _loadStatus();
+        if (mounted) setState(() => _syncMessage =
+            'Sync complete. Imported: $imported · Updated: $updated · Deleted: $deleted · Conflicts: $conflicts');
       }
     } catch (e) {
       if (mounted) setState(() => _error = 'Calendar sync failed: $e');
