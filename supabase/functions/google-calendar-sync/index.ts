@@ -75,6 +75,11 @@ function londonDate(date: Date) {
   const value = (type: string) => parts.find(part => part.type === type)?.value ?? "";
   return value("year") + "-" + value("month") + "-" + value("day");
 }
+function nextCalendarDate(date: string) {
+  const next = new Date(date + "T00:00:00.000Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
 function londonMidnightUtc(date: string) {
   const [year, month, day] = date.split("-").map(Number);
   const utcGuess = Date.UTC(year, month - 1, day);
@@ -108,8 +113,7 @@ function eventPayload(row: Record<string, any>) {
   };
   if (allDay) {
     const startDate = londonDate(start);
-    const endDate = new Date(londonMidnightUtc(londonDate(end)).getTime() + 86400000)
-      .toISOString().slice(0, 10);
+    const endDate = nextCalendarDate(londonDate(end));
     payload.start = { date: startDate };
     payload.end = { date: endDate };
   } else {
