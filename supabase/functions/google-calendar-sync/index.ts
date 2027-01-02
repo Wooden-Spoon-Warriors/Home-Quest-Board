@@ -221,6 +221,9 @@ async function syncFamily(admin: any, familyId: string) {
     for (const remote of pages) {
       const remoteId = String(remote.id ?? "");
       if (!remoteId) continue;
+      const { data: pendingDelete } = await admin.from("google_calendar_event_tombstones")
+        .select("id").eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
+      if (pendingDelete && remote.status !== "cancelled") continue;
       const { data: existing } = await admin.from("family_events").select("*")
         .eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
       if (remote.status === "cancelled") {
