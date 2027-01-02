@@ -12,7 +12,7 @@ In Google Auth Platform → Data Access, ensure these scopes are listed (remove 
 - `https://www.googleapis.com/auth/calendar.freebusy`
 - `https://www.googleapis.com/auth/userinfo.email`
 
-The app requests the dedicated-calendar scope when a parent connects or uses **Reconnect / Update Permissions**. Existing connections must be re-authorised to grant it.
+The app requests the dedicated-calendar scope when a parent connects or uses **Reconnect / Update Permissions**. Existing connections must be re-authorised to grant it. To remove the older, broader `calendar.events` grant, remove The Family Guild from Google Account third-party access before reconnecting; the app then verifies that the stored long-lived refresh token has the narrower scope.
 
 ## Supabase Edge Function secrets
 
