@@ -38,10 +38,12 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
         final m=await client.from('family_members').select('family_id,role').eq('user_id',user.id).single();
         id=m['family_id'].toString();role=m['role'].toString();
         await store.saveFamilyId(user.id,id);
-      }catch(_){
+      }catch(e){
+        if(!store.isNetworkFailure(e))rethrow;
         id=await store.readFamilyId(user.id);
         if(id==null)rethrow;
       }
+      store.startAutomaticSync(user.id,id);
       await store.syncPending(user.id,id);
       List<List<Map<String,dynamic>>> data;
       try{
@@ -59,7 +61,8 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
           data[i]=await store.overlayPending(user.id,id,tables[i],data[i]);
           await store.saveRows(user.id,id,tables[i],data[i]);
         }
-      }catch(_){
+      }catch(e){
+        if(!store.isNetworkFailure(e))rethrow;
         const tables=['family_members','quests','gold_accounts','market_rewards','gold_ledger','market_purchases'];
         data=[];
         for(final table in tables){
