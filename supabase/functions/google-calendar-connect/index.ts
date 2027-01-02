@@ -18,10 +18,15 @@ function base64(bytes: Uint8Array): string {
 function fromBase64(value: string): Uint8Array {
   return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
 }
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
 async function encryptToken(token: string) {
   const rawKey = fromBase64(Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY") ?? "");
   if (rawKey.length !== 32) throw new Error("GOOGLE_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.");
-  const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt"]);
+  const key = await crypto.subtle.importKey("raw", toArrayBuffer(rawKey), "AES-GCM", false, ["encrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(token));
   return { ciphertext: base64(new Uint8Array(encrypted)), iv: base64(iv) };
@@ -83,10 +88,10 @@ Deno.serve(async (req: Request) => {
       if (existing?.refresh_token_ciphertext) {
         const keyRaw = fromBase64(Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY") ?? "");
         if (keyRaw.length !== 32) throw new Error("Google token encryption is not configured correctly.");
-        const key = await crypto.subtle.importKey("raw", keyRaw, "AES-GCM", false, ["decrypt"]);
+        const key = await crypto.subtle.importKey("raw", toArrayBuffer(keyRaw), "AES-GCM", false, ["decrypt"]);
         const plain = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: fromBase64(existing.refresh_token_iv) },
-          key, fromBase64(existing.refresh_token_ciphertext),
+          { name: "AES-GCM", iv: toArrayBuffer(fromBase64(existing.refresh_token_iv)) },
+          key, toArrayBuffer(fromBase64(existing.refresh_token_ciphertext)),
         );
         const token = new TextDecoder().decode(plain);
         const revokeResponse = await fetch("https://oauth2.googleapis.com/revoke", {
@@ -134,7 +139,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Google did not issue a refresh token for this account. Disconnect The Family Guild in Google Account permissions, then reconnect and try again." }, 400);
     }
     const encrypted = refreshToken ? await encryptToken(refreshToken) : {
-      ciphertext: existing.refresh_token_ciphertext, iv: existing.refresh_token_iv,
+      ciphertext: existing!.refresh_token_ciphertext, iv: existing!.refresh_token_iv,
     };
     const { error: saveError } = await admin.from("google_calendar_connections").upsert({
       family_id: familyId, user_id: user.id, google_email: googleEmail,
