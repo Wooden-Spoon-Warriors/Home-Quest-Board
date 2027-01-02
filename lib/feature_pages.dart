@@ -715,6 +715,28 @@ class _SectionPageState extends State<SectionPage> {
     }),
   ]);
 
+  Future<List<Map<String, dynamic>>> loadChildEvents(String childName) async {
+    final user = client.auth.currentUser!;
+    final family = familyId!;
+    final store = OfflineStore.instance;
+    final cached = await store.readRows(user.id, family, 'family_events') ?? [];
+    List<Map<String, dynamic>> all;
+    try {
+      final result = await client.from('family_events')
+          .select().eq('family_id', family).order('starts_at');
+      all = await store.overlayPending(
+        user.id, family, 'family_events', List<Map<String, dynamic>>.from(result));
+      await store.saveRows(user.id, family, 'family_events', all);
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
+      all = await store.overlayPending(user.id, family, 'family_events', cached);
+    }
+    return all.where((event) {
+      final person = (event['person']?.toString() ?? '').toLowerCase();
+      return person == 'everyone' || person.contains(childName.toLowerCase());
+    }).toList();
+  }
+
   Future<void> saveChildEntry(Map<String, dynamic> child, [Map<String, dynamic>? row]) async {
     const fields = ['Type (memory, milestone, shopping, note)', 'Title', 'Date', 'Details'];
     final initial = {
@@ -760,6 +782,35 @@ class _SectionPageState extends State<SectionPage> {
         () => saveChild(r),
         () => remove('child_profiles', r, r['name'].toString()),
       ),
+      const Padding(
+        padding: EdgeInsets.only(top: 8, bottom: 4),
+        child: Text('APPOINTMENTS & EVENTS', style: TextStyle(color: timber, fontWeight: FontWeight.bold)),
+      ),
+      FutureBuilder<List<Map<String, dynamic>>>(
+        future: loadChildEvents(r['name'].toString()),
+        builder: (context, snap) {
+          final events = snap.data ?? [];
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final event in events) card(
+              event['title'].toString(),
+              [
+                event['starts_at']?.toString().substring(0, 10) ?? '',
+                event['category']?.toString() ?? '',
+              ].where((part) => part.isNotEmpty).join(' • '),
+              [event['location'], event['notes']].where((part) => part != null && part.toString().isNotEmpty).join('\\n'),
+              () => saveEvent(event),
+              () => remove('family_events', event, event['title'].toString()),
+            ),
+            if (snap.hasError) Text('Could not load appointments: ${snap.error}', style: const TextStyle(color: ink)),
+            if (events.isEmpty && !snap.hasError)
+              const Text('No appointments or events recorded for this profile.', style: TextStyle(color: ink)),
+          ]);
+        },
+      ),
+      const Padding(
+        padding: EdgeInsets.only(top: 8, bottom: 4),
+        child: Text('MEMORIES, MILESTONES & PERSONAL LIST', style: TextStyle(color: timber, fontWeight: FontWeight.bold)),
+      ),
       FutureBuilder<List<Map<String, dynamic>>>(
         future: loadCachedChildTable('child_profile_entries', 'child_profile_id', r['id'].toString(), 'created_at'),
         builder: (context, snap) {
@@ -781,7 +832,7 @@ class _SectionPageState extends State<SectionPage> {
             Align(alignment: Alignment.centerLeft, child: TextButton.icon(
               onPressed: () => saveChildEntry(r),
               icon: const Icon(Icons.add, color: forest),
-              label: const Text('ADD MEMORY, MILESTONE OR ITEM', style: TextStyle(color: forest)),
+              label: const Text('ADD MEMORY, MILESTONE, SHOPPING ITEM OR NOTE', style: TextStyle(color: forest)),
             )),
           ]);
         },
