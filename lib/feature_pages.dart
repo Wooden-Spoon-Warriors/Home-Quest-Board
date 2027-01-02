@@ -105,7 +105,7 @@ class _SectionPageState extends State<SectionPage> {
     } else if (adventures) {
       next = next
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); })
-        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventure_checklist_items', callback: (_) { if (mounted) setState(() {}); });
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventure_checklist_items', callback: (_) { _adventureChecklistFutures.clear(); if (mounted) setState(() {}); });
     } else if (heirlooms) {
       next = next
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'child_profiles', callback: (_) { if (mounted) load(); })
@@ -923,14 +923,14 @@ class _SectionPageState extends State<SectionPage> {
       final booking = r['booking_url']?.toString() ?? '';
       final details = <String>[
         if ((r['location']?.toString() ?? '').isNotEmpty) r['location'].toString(),
-        if (r['estimated_cost'] != null) 'Estimated cost: £\${r['estimated_cost']}',
+        if (r['estimated_cost'] != null) 'Estimated cost: £${r['estimated_cost']}',
         if ((r['notes']?.toString() ?? '').isNotEmpty) r['notes'].toString(),
       ].join('\n');
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           card(r['title'].toString(),
-            '\${(r['adventure_type'] ?? 'idea').toString().replaceAll('_', ' ').toUpperCase()} • \${r['starts_on']?.toString() ?? 'Date to decide'}\${r['ends_on'] == null ? '' : ' – \${r['ends_on']}'}',
+            '${(r['adventure_type'] ?? 'idea').toString().replaceAll('_', ' ').toUpperCase()} • ${r['starts_on']?.toString() ?? 'Date to decide'}${r['ends_on'] == null ? '' : ' – ${r['ends_on']}'}',
             details, () => saveAdventure(r), () => remove('adventures', r, r['title'].toString())),
           if (booking.isNotEmpty)
             Align(alignment: Alignment.centerLeft, child: TextButton.icon(
@@ -967,7 +967,7 @@ class _SectionPageState extends State<SectionPage> {
                       style: const TextStyle(color: forest)),
                   )),
                 ]);
-              if (snap.hasError) return Text('Could not load lists: \${snap.error}', style: const TextStyle(color: ink));
+              if (snap.hasError) return Text('Could not load lists: ${snap.error}', style: const TextStyle(color: ink));
               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 list('Preparation', preparation, 'preparation'),
                 list('Packing list', packing, 'packing'),
