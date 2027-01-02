@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'guild_notifications.dart';
+import 'offline_store.dart';
+import 'offline_sync_banner.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, parchment, guildButtonStyle;
 
 class ChroniclePage extends StatefulWidget {
@@ -44,11 +46,32 @@ class _ChroniclePageState extends State<ChroniclePage> {
     try {
       final user = client.auth.currentUser;
       if (user == null) throw Exception('You are signed out.');
-      final member = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
-      final id = member['family_id'].toString();
-      final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
+      final store = OfflineStore.instance;
+      String? id;
+      try {
+        final member = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
+        id = member['family_id'].toString();
+        await store.saveFamilyId(user.id, id);
+      } catch (e) {
+        if (!store.isNetworkFailure(e)) rethrow;
+        id = await store.readFamilyId(user.id);
+        if (id == null) rethrow;
+      }
+      store.startAutomaticSync(user.id, id);
+      await store.syncPending(user.id, id);
+      List<Map<String, dynamic>> loaded;
+      try {
+        final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
+        loaded = await store.overlayPending(user.id, id, 'family_events',
+            List<Map<String, dynamic>>.from(result));
+        await store.saveRows(user.id, id, 'family_events', loaded);
+      } catch (e) {
+        if (!store.isNetworkFailure(e)) rethrow;
+        loaded = await store.readRows(user.id, id, 'family_events') ?? [];
+        if (loaded.isEmpty && await store.lastSavedAt(user.id, id, 'family_events') == null) rethrow;
+      }
       if (!mounted) return;
-      setState(() { familyId = id; events = List<Map<String, dynamic>>.from(result); loading = false; });
+      setState(() { familyId = id; events = loaded; loading = false; error = null; });
       await GuildNotifications.instance.syncEvents(events);
       if (channel == null) {
         channel = client.channel('chronicle-' + id).onPostgresChanges(
@@ -203,12 +226,27 @@ class _ChroniclePageState extends State<ChroniclePage> {
     final data = await _form(old);
     if (data == null) return;
     try {
+      final userId = client.auth.currentUser!.id;
+      final id = data['id']?.toString() ?? old?['id']?.toString() ?? OfflineStore.instance.newId();
+      data['id'] = id;
       if (old == null) {
         data['family_id'] = familyId;
-        data['created_by'] = client.auth.currentUser!.id;
-        await client.from('family_events').insert(data);
-      } else {
-        await client.from('family_events').update(data).eq('id', old['id']);
+        data['created_by'] = userId;
+      }
+      try {
+        if (old == null) {
+          await client.from('family_events').insert(data);
+        } else {
+          await client.from('family_events').update(data..remove('id')).eq('id', id);
+        }
+      } catch (e) {
+        if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
+        await OfflineStore.instance.queueMutation(
+          userId: userId, familyId: familyId!, table: 'family_events',
+          operation: old == null ? 'insert' : 'update', id: id,
+          data: data, base: old,
+        );
+        _message('Saved on this device. It will sync when you are back online.');
       }
       await load();
     } catch (e) { _message('Could not save event: ' + e.toString()); }
@@ -225,11 +263,20 @@ class _ChroniclePageState extends State<ChroniclePage> {
     )) ?? false;
     if (!yes) return;
     try {
-      await client.from('family_events').delete().eq('id', event['id']);
+      final userId = client.auth.currentUser!.id;
+      try {
+        await client.from('family_events').delete().eq('id', event['id']);
+      } catch (e) {
+        if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
+        await OfflineStore.instance.queueMutation(
+          userId: userId, familyId: familyId!, table: 'family_events',
+          operation: 'delete', id: event['id'].toString(), base: event,
+        );
+        _message('Deletion saved on this device and will sync when online.');
+      }
       await GuildNotifications.instance.cancelEvent(event['id'].toString());
       await load();
-    }
-    catch (e) { _message('Could not delete event: ' + e.toString()); }
+    } catch (e) { _message('Could not delete event: ' + e.toString()); }
   }
 
   void _message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
@@ -361,6 +408,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
                 Text('SELECT A DATE TO VIEW OR ADD EVENTS', style: TextStyle(color: parchment, fontSize: 11)),
 
               ])),
+              OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!, onResolved: load),
               const SizedBox(height: 10),
               _monthCalendar(),
               const SizedBox(height: 18),

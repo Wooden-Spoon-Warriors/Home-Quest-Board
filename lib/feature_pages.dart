@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'offline_store.dart';
+import 'offline_sync_banner.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
 import 'quest_bank_pages.dart';
 import 'chronicle_page.dart';
@@ -36,18 +38,38 @@ class _SectionPageState extends State<SectionPage> {
     try {
       final user = client.auth.currentUser;
       if (user == null) throw Exception('You are signed out.');
-      final membership = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
-      final id = membership['family_id'].toString();
+      final store = OfflineStore.instance;
+      String? id;
+      try {
+        final membership = await client.from('family_members')
+            .select('family_id').eq('user_id', user.id).single();
+        id = membership['family_id'].toString();
+        await store.saveFamilyId(user.id, id);
+      } catch (e) {
+        if (!store.isNetworkFailure(e)) rethrow;
+        id = await store.readFamilyId(user.id);
+        if (id == null) rethrow;
+      }
       final table = chronicle ? 'family_events' : kitchen ? 'meal_plans' : heirlooms ? 'child_profiles' : adventures ? 'adventures' : '';
+      store.startAutomaticSync(user.id, id);
+      await store.syncPending(user.id, id);
       List<Map<String, dynamic>> data = [];
       if (table.isNotEmpty) {
-        final query = client.from(table).select().eq('family_id', id);
-        if (chronicle) data = await query.order('starts_at');
-        else if (kitchen) data = await query.order('meal_date');
-        else data = await query.order('created_at');
+        try {
+          final query = client.from(table).select().eq('family_id', id);
+          if (chronicle) data = await query.order('starts_at');
+          else if (kitchen) data = await query.order('meal_date');
+          else data = await query.order('created_at');
+          data = await store.overlayPending(user.id, id, table, data);
+          await store.saveRows(user.id, id, table, data);
+        } catch (e) {
+          if (!store.isNetworkFailure(e)) rethrow;
+          data = await store.readRows(user.id, id, table) ?? [];
+          if (data.isEmpty && await store.lastSavedAt(user.id, id, table) == null) rethrow;
+        }
       }
       if (!mounted) return;
-      setState(() { familyId = id; rows = data; loading = false; });
+      setState(() { familyId = id; rows = data; loading = false; error = null; });
       subscribe(id);
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); loading = false; });
@@ -170,9 +192,58 @@ class _SectionPageState extends State<SectionPage> {
 
   void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
 
+  Future<List<Map<String, dynamic>>> loadCachedChildTable(
+      String table, String filterField, String filterValue, String orderField) async {
+    final user = client.auth.currentUser!;
+    final family = familyId!;
+    final store = OfflineStore.instance;
+    final cached = await store.readRows(user.id, family, table) ?? [];
+    try {
+      final result = await client.from(table).select()
+          .eq(filterField, filterValue).order(orderField);
+      final fresh = List<Map<String, dynamic>>.from(result);
+      final combined = [
+        ...cached.where((row) => row[filterField]?.toString() != filterValue),
+        ...fresh,
+      ];
+      final rows = await store.overlayPending(user.id, family, table, combined);
+      await store.saveRows(user.id, family, table, rows);
+      return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
+      final rows = await store.overlayPending(user.id, family, table, cached);
+      return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
+    }
+  }
+
+  Future<void> mutateOfflineAware(String table, String operation,
+      {Map<String, dynamic>? data, Map<String, dynamic>? base}) async {
+    final userId = client.auth.currentUser!.id;
+    final family = familyId!;
+    final id = base?['id']?.toString() ?? data?['id']?.toString() ?? OfflineStore.instance.newId();
+    if (data != null) data['id'] = id;
+    try {
+      if (operation == 'insert') {
+        await client.from(table).insert(data!);
+      } else if (operation == 'update') {
+        final update = Map<String, dynamic>.from(data!)..remove('id');
+        await client.from(table).update(update).eq('id', id);
+      } else {
+        await client.from(table).delete().eq('id', id);
+      }
+    } catch (e) {
+      if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
+      await OfflineStore.instance.queueMutation(
+        userId: userId, familyId: family, table: table, operation: operation,
+        id: id, data: data, base: base,
+      );
+      message('Saved on this device. It will sync when you are back online.');
+    }
+  }
+
   Future<void> remove(String table, Map<String, dynamic> row, String title) async {
     if (!await confirmDelete(title)) return;
-    try { await client.from(table).delete().eq('id', row['id']); await load(); }
+    try { await mutateOfflineAware(table, 'delete', base: row); await load(); }
     catch (e) { message('Could not delete: $e'); }
   }
 
@@ -197,8 +268,8 @@ class _SectionPageState extends State<SectionPage> {
         'all_day': true, 'person': v['Person'], 'category': v['Category'],
         'location': v['Location'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id,
       };
-      if (row == null) await client.from('family_events').insert(data);
-      else { data.remove('created_by'); await client.from('family_events').update(data).eq('id', row['id']); }
+      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('family_events', 'insert', data: data); }
+      else { data.remove('created_by'); await mutateOfflineAware('family_events', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save event: $e'); }
   }
@@ -211,8 +282,8 @@ class _SectionPageState extends State<SectionPage> {
     try {
       final date = DateTime.parse(v['Date']!);
       final data = {'family_id': familyId, 'meal_name': v['Meal'], 'meal_date': date.toIso8601String().substring(0, 10), 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
-      if (row == null) await client.from('meal_plans').insert(data);
-      else { data.remove('created_by'); await client.from('meal_plans').update(data).eq('id', row['id']); }
+      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('meal_plans', 'insert', data: data); }
+      else { data.remove('created_by'); await mutateOfflineAware('meal_plans', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save meal: $e'); }
   }
@@ -225,8 +296,8 @@ class _SectionPageState extends State<SectionPage> {
     try {
       final dob = v['Date of birth']!;
       final data = {'family_id': familyId, 'name': v['Name'], 'date_of_birth': dob.isEmpty ? null : DateTime.parse(dob).toIso8601String().substring(0, 10), 'notes': v['Notes']};
-      if (row == null) await client.from('child_profiles').insert(data);
-      else await client.from('child_profiles').update(data).eq('id', row['id']);
+      if (row == null) await mutateOfflineAware('child_profiles', 'insert', data: data);
+      else await mutateOfflineAware('child_profiles', 'update', data: data, base: row);
       await load();
     } catch (e) { message('Could not save profile: $e'); }
   }
@@ -249,8 +320,8 @@ class _SectionPageState extends State<SectionPage> {
       String? date(String s) => s.isEmpty ? null : DateTime.parse(s).toIso8601String().substring(0, 10);
       final cost = v['Estimated cost (£)']!.isEmpty ? null : double.parse(v['Estimated cost (£)']!);
       final data = {'family_id': familyId, 'title': v['Title'], 'adventure_type': v[fields[1]], 'starts_on': date(v[fields[2]]!), 'ends_on': date(v[fields[3]]!), 'location': v['Location'], 'estimated_cost': cost, 'booking_url': v['Booking link'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
-      if (row == null) await client.from('adventures').insert(data);
-      else { data.remove('created_by'); await client.from('adventures').update(data).eq('id', row['id']); }
+      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('adventures', 'insert', data: data); }
+      else { data.remove('created_by'); await mutateOfflineAware('adventures', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save adventure: $e'); }
   }
@@ -259,7 +330,7 @@ class _SectionPageState extends State<SectionPage> {
     final v = await form('Add shopping item', const ['Item', 'Quantity']);
     if (v == null) return;
     try {
-      await client.from('shopping_items').insert({'family_id': familyId, 'name': v['Item'], 'quantity': v['Quantity'], 'created_by': client.auth.currentUser!.id});
+      await mutateOfflineAware('shopping_items', 'insert', data: {'family_id': familyId, 'name': v['Item'], 'quantity': v['Quantity'], 'created_by': client.auth.currentUser!.id});
       if (mounted) setState(() {});
     } catch (e) { message('Could not add item: $e'); }
   }
@@ -267,7 +338,7 @@ class _SectionPageState extends State<SectionPage> {
   Future<void> addChecklist(String adventureId) async {
     final v = await form('Add preparation task', const ['Task']);
     if (v == null) return;
-    try { await client.from('adventure_checklist_items').insert({'adventure_id': adventureId, 'title': v['Task']}); if (mounted) setState(() {}); }
+    try { await mutateOfflineAware('adventure_checklist_items', 'insert', data: {'adventure_id': adventureId, 'title': v['Task']}); if (mounted) setState(() {}); }
     catch (e) { message('Could not add task: $e'); }
   }
 
@@ -295,12 +366,12 @@ class _SectionPageState extends State<SectionPage> {
     if (rows.isEmpty) const ParchmentPanel(child: Text('No meals planned yet.', style: TextStyle(color: ink))),
     const SizedBox(height: 12),
     const Text('SHOPPING LIST', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
-    FutureBuilder<List<Map<String, dynamic>>>(future: client.from('shopping_items').select().eq('family_id', familyId ?? '').order('created_at'), builder: (context, snap) {
+    FutureBuilder<List<Map<String, dynamic>>>(future: loadCachedChildTable('shopping_items', 'family_id', familyId ?? '', 'created_at'), builder: (context, snap) {
       if (snap.hasError) return ParchmentPanel(child: Text(snap.error.toString(), style: const TextStyle(color: ink)));
       final items = snap.data ?? [];
       return Column(children: [
         for (final item in items) ParchmentPanel(child: Row(children: [
-          Checkbox(value: item['checked'] == true, activeColor: forest, onChanged: (v) async { await client.from('shopping_items').update({'checked': v}).eq('id', item['id']); if (mounted) setState(() {}); }),
+          Checkbox(value: item['checked'] == true, activeColor: forest, onChanged: (v) async { try { await mutateOfflineAware('shopping_items', 'update', data: {'checked': v}, base: item); if (mounted) setState(() {}); } catch (e) { message('Could not update item: $e'); } }),
           Expanded(child: Text(item['name'].toString() + ' ' + (item['quantity'] ?? '').toString(), style: TextStyle(color: ink, decoration: item['checked'] == true ? TextDecoration.lineThrough : null))),
           IconButton(onPressed: () => remove('shopping_items', item, item['name'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
         ])),
@@ -318,11 +389,11 @@ class _SectionPageState extends State<SectionPage> {
   Widget adventuresView() => Column(children: [
     for (final r in rows) ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       card(r['title'].toString(), r['adventure_type'].toString() + ' • ' + (r['starts_on']?.toString() ?? 'Date to decide'), [r['location'], r['estimated_cost'] == null ? '' : 'Estimated cost: £' + r['estimated_cost'].toString(), r['booking_url'], r['notes']].where((x) => x != null && x.toString().isNotEmpty).join('\n'), () => saveAdventure(r), () => remove('adventures', r, r['title'].toString())),
-      FutureBuilder<List<Map<String, dynamic>>>(future: client.from('adventure_checklist_items').select().eq('adventure_id', r['id']).order('sort_order'), builder: (context, snap) {
+      FutureBuilder<List<Map<String, dynamic>>>(future: loadCachedChildTable('adventure_checklist_items', 'adventure_id', r['id'].toString(), 'sort_order'), builder: (context, snap) {
         final tasks = snap.data ?? [];
         return Column(children: [
           for (final t in tasks) Row(children: [
-            Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async { await client.from('adventure_checklist_items').update({'checked': v}).eq('id', t['id']); if (mounted) setState(() {}); }),
+            Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async { try { await mutateOfflineAware('adventure_checklist_items', 'update', data: {'checked': v}, base: t); if (mounted) setState(() {}); } catch (e) { message('Could not update task: $e'); } }),
             Expanded(child: Text(t['title'].toString(), style: const TextStyle(color: ink))),
             IconButton(onPressed: () => remove('adventure_checklist_items', t, t['title'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
           ]),
@@ -359,6 +430,7 @@ class _SectionPageState extends State<SectionPage> {
       ? Center(child: Padding(padding: const EdgeInsets.all(16), child: ParchmentPanel(child: Text(error!, style: const TextStyle(color: ink)))))
       : RefreshIndicator(color: forest, onRefresh: load, child: ListView(padding: const EdgeInsets.all(12), children: [
           TimberPlaque(child: Row(children: [Icon(widget.section.icon, color: brass, size: 28), const SizedBox(width: 10), Expanded(child: Text(widget.section.description, style: const TextStyle(color: paper)))])),
+          OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!, onResolved: load),
           const SizedBox(height: 12),
           if (chronicle) chronicleView() else if (kitchen) kitchenView() else if (heirlooms) heirloomsView() else if (adventures) adventuresView() else comingSoon(),
           const SizedBox(height: 80),

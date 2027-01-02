@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'feature_pages.dart';
+import 'offline_store.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
 const paper = Color(0xFFF2E4C3), ink = Color(0xFF392719), brass = Color(0xFFB18A4E);
@@ -71,9 +72,32 @@ class _FamilyGateState extends State<FamilyGate> {
   @override
   void initState() { super.initState(); _load(); }
   void _load() {
-    _membership = Supabase.instance.client.from('family_members')
-      .select('family_id, display_name, role')
-      .eq('user_id', Supabase.instance.client.auth.currentUser!.id).limit(1);
+    _membership = _loadMembership();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadMembership() async {
+    final client = Supabase.instance.client;
+    final user = client.auth.currentUser;
+    if (user == null) return [];
+    try {
+      final rows = await client.from('family_members')
+          .select('family_id, display_name, role')
+          .eq('user_id', user.id).limit(1);
+      if (rows.isNotEmpty) {
+        final familyId = rows.first['family_id'].toString();
+        await OfflineStore.instance.saveFamilyId(user.id, familyId);
+        await OfflineStore.instance.saveRows(user.id, familyId, 'family_members',
+            List<Map<String, dynamic>>.from(rows));
+      }
+      return List<Map<String, dynamic>>.from(rows);
+    } catch (e) {
+      if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
+      final id = await OfflineStore.instance.readFamilyId(user.id);
+      if (id == null) rethrow;
+      final cached = await OfflineStore.instance.readRows(user.id, id, 'family_members');
+      if (cached != null && cached.isNotEmpty) return cached;
+      return [{'family_id': id, 'display_name': 'Family member', 'role': 'offline'}];
+    }
   }
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Map<String, dynamic>>>(
@@ -364,14 +388,30 @@ class _GuildHallPageState extends State<GuildHallPage> {
   Future<Map<String, dynamic>> _loadGuildDetails() async {
     final client = Supabase.instance.client;
     final userId = client.auth.currentUser!.id;
-    final membership = await client.from('family_members')
-        .select('family_id')
-        .eq('user_id', userId)
-        .single();
-    return await client.from('families')
-        .select('name, invite_code')
-        .eq('id', membership['family_id'])
-        .single();
+    final store = OfflineStore.instance;
+    String? familyId;
+    try {
+      final membership = await client.from('family_members')
+          .select('family_id').eq('user_id', userId).single();
+      familyId = membership['family_id'].toString();
+      await store.saveFamilyId(userId, familyId);
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
+      familyId = await store.readFamilyId(userId);
+      if (familyId == null) rethrow;
+    }
+    store.startAutomaticSync(userId, familyId);
+    try {
+      final family = await client.from('families')
+          .select('name, invite_code').eq('id', familyId).single();
+      await store.saveRows(userId, familyId, 'families', [Map<String, dynamic>.from(family)]);
+      return Map<String, dynamic>.from(family);
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
+      final cached = await store.readRows(userId, familyId, 'families');
+      if (cached == null || cached.isEmpty) rethrow;
+      return cached.first;
+    }
   }
 
   @override
