@@ -364,9 +364,10 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     .eq("family_id", familyId);
   if (connectionError) throw connectionError;
   let token: string | null = null;
-  for (const connection of connections ?? []) {
+  const orderedConnections = [...(connections ?? [])].sort((a: any, b: any) =>
+    a.user_id === state.calendar_owner_user_id ? -1 : b.user_id === state.calendar_owner_user_id ? 1 : 0);
+  for (const connection of orderedConnections) {
     try {
-      if (state.calendar_owner_user_id && connection.user_id !== state.calendar_owner_user_id) continue;
       token = await refreshAccessToken(await decryptToken(connection.refresh_token_ciphertext, connection.refresh_token_iv));
       break;
     } catch (_) { /* Try another authorised family connection. */ }
