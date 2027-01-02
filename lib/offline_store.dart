@@ -91,7 +91,49 @@ class OfflineStore {
     return {
       'pending': queue.where((item) => item['status'] == 'pending').length,
       'conflicts': queue.where((item) => item['status'] == 'conflict').length,
+      'errors': queue.where((item) => item['status'] == 'error').length,
     };
+  }
+
+  Future<List<Map<String, dynamic>>> queueIssues(String userId, String familyId) async =>
+      (await _readQueue(userId, familyId))
+          .where((item) => item['status'] == 'conflict' || item['status'] == 'error')
+          .map((item) => Map<String, dynamic>.from(item)).toList();
+
+  Future<void> resolveIssue(String userId, String familyId, String queueId,
+      {required bool keepLocal}) async {
+    final queue = await _readQueue(userId, familyId);
+    final index = queue.indexWhere((item) => item['queue_id'] == queueId);
+    if (index < 0) return;
+    final item = queue[index];
+    final server = item['server'] is Map
+        ? Map<String, dynamic>.from(item['server'] as Map)
+        : null;
+    if (!keepLocal) {
+      queue.removeAt(index);
+      final cached = await readRows(userId, familyId, item['table'].toString());
+      if (cached != null) {
+        cached.removeWhere((row) => row['id']?.toString() == item['id'].toString());
+        if (server != null) cached.add(server);
+        await saveRows(userId, familyId, item['table'].toString(), cached);
+      }
+    } else {
+      if (server == null && item['operation'] != 'insert') {
+        item['operation'] = 'insert';
+        item['data'] = <String, dynamic>{
+          ...Map<String, dynamic>.from(item['base'] as Map? ?? {}),
+          ...Map<String, dynamic>.from(item['data'] as Map? ?? {}),
+          'id': item['id'],
+        };
+        item['base'] = null;
+      } else if (server != null) {
+        item['base'] = server;
+      }
+      item['status'] = 'pending';
+      item.remove('server');
+      item.remove('error');
+    }
+    await _writeQueue(userId, familyId, queue);
   }
 
   Future<void> queueMutation({
@@ -231,10 +273,14 @@ class OfflineStore {
           item['status'] = 'synced';
           item['synced_at'] = DateTime.now().toUtc().toIso8601String();
           changed = true;
-        } catch (_) {
-          // A network/server error leaves this item pending and stops replay;
-          // never skip ahead and reorder dependent mutations.
-          break;
+        } catch (error) {
+          if (isNetworkFailure(error)) {
+            // Stop at the first network failure to preserve mutation order.
+            break;
+          }
+          item['status'] = 'error';
+          item['error'] = error.toString();
+          changed = true;
         }
       }
       if (changed) {
