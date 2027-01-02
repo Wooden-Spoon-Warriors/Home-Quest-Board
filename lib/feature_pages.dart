@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'offline_store.dart';
 import 'offline_sync_banner.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
@@ -21,6 +22,7 @@ class _SectionPageState extends State<SectionPage> {
   List<Map<String, dynamic>> rows = [];
   List<Map<String, dynamic>> chronicleEvents = [];
   RealtimeChannel? channel;
+  final Map<String, Future<List<Map<String, dynamic>>>> _adventureChecklistFutures = {};
 
   String get name => widget.section.title;
   bool get chronicle => name == 'The Chronicle';
@@ -135,6 +137,8 @@ class _SectionPageState extends State<SectionPage> {
 
   Future<Map<String, String>?> form(String title, List<String> fields, [Map<String, String> initial = const {}]) async {
     final controllers = {for (final f in fields) f: TextEditingController(text: initial[f] ?? '')};
+    const adventureTypes = <String, String>{'idea': 'Idea', 'day_out': 'Day Out', 'holiday': 'Holiday', 'birthday': 'Birthday', 'celebration': 'Celebration', 'other': 'Other'};
+    final selections = <String, String>{for (final f in fields) if (f == 'Adventure type') f: adventureTypes.containsKey(initial[f]?.toLowerCase().replaceAll(' ', '_')) ? initial[f]!.toLowerCase().replaceAll(' ', '_') : 'idea'};
     final dates = <String, DateTime?>{
       for (final f in fields)
         if (_isDateField(f)) f: DateTime.tryParse(initial[f] ?? '') ?? (f == 'Date' ? DateTime.now() : null),
@@ -147,7 +151,9 @@ class _SectionPageState extends State<SectionPage> {
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           for (final f in fields) Padding(
             padding: const EdgeInsets.only(bottom: 9),
-            child: _isDateField(f)
+            child: f == 'Adventure type'
+              ? DropdownButtonFormField<String>(value: selections[f], decoration: const InputDecoration(labelText: 'Adventure type'), items: [for (final entry in adventureTypes.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))], onChanged: (value) { if (value != null) refresh(() => selections[f] = value); })
+              : _isDateField(f)
               ? InkWell(
                   onTap: () async {
                     final picked = await _chooseFormDate(dates[f] ?? DateTime.now());
@@ -181,7 +187,9 @@ class _SectionPageState extends State<SectionPage> {
           ElevatedButton(style: guildButtonStyle, onPressed: () {
             final values = <String, String>{};
             for (final f in fields) {
-              if (_isDateField(f)) {
+              if (f == 'Adventure type') {
+                values[f] = selections[f] ?? 'idea';
+              } else if (_isDateField(f)) {
                 final date = dates[f];
                 values[f] = date == null ? '' : date.toIso8601String().substring(0, 10);
               } else {
@@ -636,10 +644,10 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   Future<void> saveAdventure([Map<String, dynamic>? row]) async {
-    const fields = ['Title', 'Type (idea, day out, holiday, birthday)', 'Start date', 'End date', 'Location', 'Estimated cost (£)', 'Booking link', 'Notes'];
+    const fields = ['Title', 'Adventure type', 'Start date', 'End date', 'Location', 'Estimated cost (£)', 'Booking link', 'Notes'];
     final initial = {
       'Title': row?['title']?.toString() ?? '',
-      'Type (idea, day out, holiday, birthday)': row?['adventure_type']?.toString() ?? 'idea',
+      'Adventure type': row?['adventure_type']?.toString() ?? 'idea',
       'Start date': row?['starts_on']?.toString() ?? '',
       'End date': row?['ends_on']?.toString() ?? '',
       'Location': row?['location']?.toString() ?? '',
@@ -650,13 +658,54 @@ class _SectionPageState extends State<SectionPage> {
     final v = await form(row == null ? 'Plan an adventure' : 'Edit adventure', fields, initial);
     if (v == null) return;
     try {
-      String? date(String s) => s.isEmpty ? null : DateTime.parse(s).toIso8601String().substring(0, 10);
-      final cost = v['Estimated cost (£)']!.isEmpty ? null : double.parse(v['Estimated cost (£)']!);
-      final data = {'family_id': familyId, 'title': v['Title'], 'adventure_type': v[fields[1]], 'starts_on': date(v[fields[2]]!), 'ends_on': date(v[fields[3]]!), 'location': v['Location'], 'estimated_cost': cost, 'booking_url': v['Booking link'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
-      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('adventures', 'insert', data: data); }
+      final startText = v['Start date']!, endText = v['End date']!;
+      final start = startText.isEmpty ? null : DateTime.tryParse(startText);
+      final end = endText.isEmpty ? null : DateTime.tryParse(endText);
+      if ((startText.isNotEmpty && start == null) || (endText.isNotEmpty && end == null)) {
+        message('Enter valid start and end dates.'); return;
+      }
+      if (start != null && end != null && end.isBefore(start)) {
+        message('The end date cannot be before the start date.'); return;
+      }
+      final costText = v['Estimated cost (£)']!.trim();
+      final cost = costText.isEmpty ? null : double.tryParse(costText);
+      if (costText.isNotEmpty && (cost == null || !cost.isFinite || cost < 0)) {
+        message('Estimated cost must be a valid amount of £0 or more.'); return;
+      }
+      final booking = v['Booking link']!.trim();
+      if (booking.isNotEmpty) {
+        final uri = Uri.tryParse(booking);
+        if (uri == null || !uri.hasAuthority || !['http', 'https'].contains(uri.scheme.toLowerCase())) {
+          message('Booking links must start with https:// or http://.'); return;
+        }
+      }
+      final data = {
+        'family_id': familyId, 'title': v['Title'], 'adventure_type': v['Adventure type'],
+        'starts_on': start?.toIso8601String().substring(0, 10),
+        'ends_on': end?.toIso8601String().substring(0, 10),
+        'location': v['Location'], 'estimated_cost': cost, 'booking_url': booking,
+        'notes': v['Notes'], 'created_by': client.auth.currentUser!.id,
+      };
+      if (row == null) { await mutateOfflineAware('adventures', 'insert', data: data); }
       else { data.remove('created_by'); await mutateOfflineAware('adventures', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save adventure: $e'); }
+  }
+
+  Future<void> openBookingLink(String value) async {
+    final uri = Uri.tryParse(value);
+    if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      message('Could not open booking link.');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> adventureChecklist(String id) =>
+      _adventureChecklistFutures.putIfAbsent(
+        id, () => loadCachedChildTable('adventure_checklist_items', 'adventure_id', id, 'sort_order'));
+
+  void refreshAdventureChecklist(String id) {
+    _adventureChecklistFutures.remove(id);
+    if (mounted) setState(() {});
   }
 
   Future<void> addShopping() async {
@@ -668,11 +717,24 @@ class _SectionPageState extends State<SectionPage> {
     } catch (e) { message('Could not add item: $e'); }
   }
 
-  Future<void> addChecklist(String adventureId) async {
-    final v = await form('Add preparation task', const ['Task']);
+  Future<void> addChecklist(String adventureId, {required String itemType}) async {
+    final packing = itemType == 'packing';
+    final v = await form(packing ? 'Add packing item' : 'Add preparation task', const ['Task']);
     if (v == null) return;
-    try { await mutateOfflineAware('adventure_checklist_items', 'insert', data: {'adventure_id': adventureId, 'title': v['Task']}); if (mounted) setState(() {}); }
-    catch (e) { message('Could not add task: $e'); }
+    try {
+      await mutateOfflineAware('adventure_checklist_items', 'insert', data: {
+        'adventure_id': adventureId, 'title': v['Task'], 'item_type': itemType,
+      });
+      refreshAdventureChecklist(adventureId);
+    } catch (e) { message('Could not add task: $e'); }
+  }
+
+  Future<void> removeAdventureChecklistItem(String adventureId, Map<String, dynamic> item) async {
+    if (!await confirmDelete(item['title'].toString())) return;
+    try {
+      await mutateOfflineAware('adventure_checklist_items', 'delete', base: item);
+      refreshAdventureChecklist(adventureId);
+    } catch (e) { message('Could not delete item: $e'); }
   }
 
   Widget card(String title, String subtitle, String detail, VoidCallback edit, VoidCallback delete) => Padding(
@@ -841,23 +903,92 @@ class _SectionPageState extends State<SectionPage> {
     if (rows.isEmpty) const ParchmentPanel(child: Text('Add a profile to begin.', style: TextStyle(color: ink))),
   ]);
 
-  Widget adventuresView() => Column(children: [
-    for (final r in rows) ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      card(r['title'].toString(), r['adventure_type'].toString() + ' • ' + (r['starts_on']?.toString() ?? 'Date to decide'), [r['location'], r['estimated_cost'] == null ? '' : 'Estimated cost: £' + r['estimated_cost'].toString(), r['booking_url'], r['notes']].where((x) => x != null && x.toString().isNotEmpty).join('\n'), () => saveAdventure(r), () => remove('adventures', r, r['title'].toString())),
-      FutureBuilder<List<Map<String, dynamic>>>(future: loadCachedChildTable('adventure_checklist_items', 'adventure_id', r['id'].toString(), 'sort_order'), builder: (context, snap) {
-        final tasks = snap.data ?? [];
-        return Column(children: [
-          for (final t in tasks) Row(children: [
-            Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async { try { await mutateOfflineAware('adventure_checklist_items', 'update', data: {'checked': v}, base: t); if (mounted) setState(() {}); } catch (e) { message('Could not update task: $e'); } }),
-            Expanded(child: Text(t['title'].toString(), style: const TextStyle(color: ink))),
-            IconButton(onPressed: () => remove('adventure_checklist_items', t, t['title'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
-          ]),
-          TextButton.icon(onPressed: () => addChecklist(r['id'].toString()), icon: const Icon(Icons.add, color: forest), label: const Text('ADD PREPARATION TASK', style: TextStyle(color: forest))),
-        ]);
-      }),
-    ])),
-    if (rows.isEmpty) const ParchmentPanel(child: Text('Save holiday ideas, days out, birthdays and special occasions here.', style: TextStyle(color: ink))),
-  ]);
+  Widget adventuresView() {
+    final today = DateTime.now();
+    final day = DateTime(today.year, today.month, today.day);
+    DateTime? startOf(Map<String, dynamic> r) => DateTime.tryParse(r['starts_on']?.toString() ?? '');
+    final upcoming = rows.where((r) => startOf(r) == null || !startOf(r)!.isBefore(day)).toList()
+      ..sort((a, b) {
+        final ad = startOf(a), bd = startOf(b);
+        if (ad == null && bd == null) return (a['created_at'] ?? '').toString().compareTo((b['created_at'] ?? '').toString());
+        if (ad == null) return 1;
+        if (bd == null) return -1;
+        return ad.compareTo(bd);
+      });
+    final past = rows.where((r) => startOf(r) != null && startOf(r)!.isBefore(day)).toList()
+      ..sort((a, b) => startOf(b)!.compareTo(startOf(a)!));
+
+    Widget adventureCard(Map<String, dynamic> r) {
+      final id = r['id'].toString();
+      final booking = r['booking_url']?.toString() ?? '';
+      final details = <String>[
+        if ((r['location']?.toString() ?? '').isNotEmpty) r['location'].toString(),
+        if (r['estimated_cost'] != null) 'Estimated cost: £\${r['estimated_cost']}',
+        if ((r['notes']?.toString() ?? '').isNotEmpty) r['notes'].toString(),
+      ].join('\n');
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          card(r['title'].toString(),
+            '\${(r['adventure_type'] ?? 'idea').toString().replaceAll('_', ' ').toUpperCase()} • \${r['starts_on']?.toString() ?? 'Date to decide'}\${r['ends_on'] == null ? '' : ' – \${r['ends_on']}'}',
+            details, () => saveAdventure(r), () => remove('adventures', r, r['title'].toString())),
+          if (booking.isNotEmpty)
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+              onPressed: () => openBookingLink(booking),
+              icon: const Icon(Icons.open_in_new, color: forest),
+              label: const Text('OPEN BOOKING LINK', style: TextStyle(color: forest)),
+            )),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: adventureChecklist(id),
+            builder: (context, snap) {
+              final items = snap.data ?? [];
+              final preparation = items.where((t) => (t['item_type'] ?? 'preparation') != 'packing').toList();
+              final packing = items.where((t) => t['item_type'] == 'packing').toList();
+              Widget list(String heading, List<Map<String, dynamic>> values, String type) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(padding: const EdgeInsets.only(left: 8, top: 5),
+                    child: Text(heading.toUpperCase(), style: const TextStyle(color: timber, fontWeight: FontWeight.bold))),
+                  for (final t in values) Row(children: [
+                    Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async {
+                      try {
+                        await mutateOfflineAware('adventure_checklist_items', 'update', data: {'checked': v}, base: t);
+                        refreshAdventureChecklist(id);
+                      } catch (e) { message('Could not update item: $e'); }
+                    }),
+                    Expanded(child: Text(t['title'].toString(), style: TextStyle(color: ink,
+                      decoration: t['checked'] == true ? TextDecoration.lineThrough : null))),
+                    IconButton(onPressed: () => removeAdventureChecklistItem(id, t),
+                      icon: const Icon(Icons.delete_outline, color: timber)),
+                  ]),
+                  Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+                    onPressed: () => addChecklist(id, itemType: type),
+                    icon: const Icon(Icons.add, color: forest),
+                    label: Text(type == 'packing' ? 'ADD PACKING ITEM' : 'ADD PREPARATION TASK',
+                      style: const TextStyle(color: forest)),
+                  )),
+                ]);
+              if (snap.hasError) return Text('Could not load lists: \${snap.error}', style: const TextStyle(color: ink));
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                list('Preparation', preparation, 'preparation'),
+                list('Packing list', packing, 'packing'),
+              ]);
+            },
+          ),
+        ]),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('UPCOMING & UNDATED', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+      for (final r in upcoming) adventureCard(r),
+      if (upcoming.isEmpty) const ParchmentPanel(child: Text('No upcoming adventures planned yet.', style: TextStyle(color: ink))),
+      if (past.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        const Text('PAST ADVENTURES', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+        for (final r in past) adventureCard(r),
+      ],
+    ]);
+  }
 
   Widget comingSoon() => ParchmentPanel(child: Column(children: [
     Icon(widget.section.icon, color: timber, size: 44),
