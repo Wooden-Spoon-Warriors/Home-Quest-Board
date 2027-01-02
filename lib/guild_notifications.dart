@@ -8,6 +8,7 @@ class GuildNotifications {
   static final GuildNotifications instance = GuildNotifications._();
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
+  bool? _permissionGranted;
 
   Future<void> initialise() async {
     if (_ready) return;
@@ -20,8 +21,22 @@ class GuildNotifications {
     await _plugin.initialize(settings);
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    await android?.requestNotificationsPermission();
+    _permissionGranted = await android?.areNotificationsEnabled();
     _ready = true;
+  }
+
+  Future<bool> get notificationsEnabled async {
+    await initialise();
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    _permissionGranted = await android?.areNotificationsEnabled();
+    return _permissionGranted ?? true;
+  }
+
+  Future<bool> requestPermission() async {
+    await initialise();
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    _permissionGranted = await android?.requestNotificationsPermission();
+    return _permissionGranted ?? true;
   }
 
   int _id(String eventId) {
