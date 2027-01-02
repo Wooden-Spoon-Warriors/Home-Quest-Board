@@ -231,18 +231,42 @@ class OfflineStore {
         message.contains('no address associated with hostname');
   }
 
-  bool _same(Map<String, dynamic> a, Map<String, dynamic> b) {
-    String canonical(Map<String, dynamic> value) {
-      final keys = value.keys.toList()..sort();
-      return jsonEncode({for (final key in keys) key: value[key]});
+  bool _equivalent(dynamic a, dynamic b) {
+    if (a == b) return true;
+    if (a is num && b is num) return a == b;
+    if (a is String && b is String) {
+      final da = DateTime.tryParse(a);
+      final db = DateTime.tryParse(b);
+      if (da != null && db != null) return da.isAtSameMomentAs(db);
+      return a == b;
     }
-    return canonical(a) == canonical(b);
+    if (a is Map && b is Map) {
+      final left = Map<String, dynamic>.from(a);
+      final right = Map<String, dynamic>.from(b);
+      return _same(left, right);
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_equivalent(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  bool _same(Map<String, dynamic> a, Map<String, dynamic> b) {
+    if (a.length != b.length || !a.keys.every(b.containsKey)) return false;
+    for (final key in a.keys) {
+      if (!_equivalent(a[key], b[key])) return false;
+    }
+    return true;
   }
 
   bool _containsPatch(Map<String, dynamic> remote, Map<String, dynamic> patch) {
     for (final entry in patch.entries) {
       if (entry.key == 'id') continue;
-      if (jsonEncode(remote[entry.key]) != jsonEncode(entry.value)) return false;
+      if (!_equivalent(remote[entry.key], entry.value)) return false;
     }
     return true;
   }
