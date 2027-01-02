@@ -290,7 +290,7 @@ async function syncFamily(admin: any, familyId: string) {
         }
         continue;
       }
-      const mapped = localEventFromGoogle(remote, familyId, calendarOwner ?? accessTokens[0].userId);
+      const mapped = localEventFromGoogle(remote, familyId, calendarOwner);
       if (!mapped) continue;
       if (!existing) {
         const { error } = await admin.from("family_events").upsert(mapped, { onConflict: "id" });
