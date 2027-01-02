@@ -70,7 +70,7 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
         ? '${_conflicts + _errors} change(s) need attention. Choose which version to keep below.'
         : _pending > 0
             ? '$_pending change(s) waiting to sync when internet returns.'
-            : 'All changes synced. Your latest data is saved on this device.';
+            : 'No changes are waiting to sync.';
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Container(
