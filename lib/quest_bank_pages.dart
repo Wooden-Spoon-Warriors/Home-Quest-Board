@@ -42,6 +42,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
         id=await store.readFamilyId(user.id);
         if(id==null)rethrow;
       }
+      await store.syncPending(user.id,id);
       List<List<Map<String,dynamic>>> data;
       try{
         final r=await Future.wait([
@@ -54,7 +55,10 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
         ]);
         data=r.map((rows)=>maps(rows)).toList();
         const tables=['family_members','quests','gold_accounts','market_rewards','gold_ledger','market_purchases'];
-        for(var i=0;i<tables.length;i++){await store.saveRows(user.id,id,tables[i],data[i]);}
+        for(var i=0;i<tables.length;i++){
+          data[i]=await store.overlayPending(user.id,id,tables[i],data[i]);
+          await store.saveRows(user.id,id,tables[i],data[i]);
+        }
       }catch(_){
         const tables=['family_members','quests','gold_accounts','market_rewards','gold_ledger','market_purchases'];
         data=[];
@@ -181,13 +185,21 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     try{
       final assignee=v['Assignee']!.split(' | ').last;
       final due=v['Due date']!;
-      await client.from('quests').insert({
+      final data=<String,dynamic>{
+        'id':OfflineStore.instance.newId(),
         'family_id':familyId,'title':v['Quest title'],'description':v['Description'],
         'assigned_to':assignee,'due_at':due.isEmpty?null:DateTime.parse(due).toIso8601String(),
         'gold_reward':int.parse(v['Gold reward']!.isEmpty?'0':v['Gold reward']!),
         'xp_reward':int.parse(v['XP reward']!.isEmpty?'0':v['XP reward']!),
         'gold_destination':'personal','created_by':currentUser,
-      });
+      };
+      try{await client.from('quests').insert(data);}
+      catch(e){
+        if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
+        await OfflineStore.instance.queueMutation(userId:currentUser,familyId:familyId!,
+          table:'quests',operation:'insert',id:data['id'].toString(),data:data);
+        message('Quest saved on this device. It will sync when online.');
+      }
       await load();
     }catch(e){message('Could not create quest: '+e.toString());}
   }
@@ -196,8 +208,17 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     catch(e){message('Could not complete quest: '+e.toString());}
   }
   Future<void> cancelQuest(Map<String,dynamic> q)async{
-    try{await client.from('quests').update({'status':'cancelled'}).eq('id',q['id']);await load();}
-    catch(e){message('Could not cancel quest: '+e.toString());}
+    try{
+      try{await client.from('quests').update({'status':'cancelled'}).eq('id',q['id']);}
+      catch(e){
+        if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
+        await OfflineStore.instance.queueMutation(userId:currentUser,familyId:familyId!,
+          table:'quests',operation:'update',id:q['id'].toString(),
+          data:{...q,'status':'cancelled'},base:q);
+        message('Quest cancellation saved on this device. It will sync when online.');
+      }
+      await load();
+    }catch(e){message('Could not cancel quest: '+e.toString());}
   }
 
   Future<void> createReward()async{
