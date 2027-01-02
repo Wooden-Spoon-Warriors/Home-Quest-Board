@@ -15,6 +15,16 @@ class OfflineStore {
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
   bool _syncing = false;
+  String _syncStatusKey(String userId) => 'family_guild.$userId.sync_status';
+
+  Future<Map<String, dynamic>> readSyncStatus(String userId) async {
+    final raw = await _storage.read(key: _syncStatusKey(userId));
+    if (raw == null) return {};
+    try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return {}; }
+  }
+
+  Future<void> _writeSyncStatus(String userId, Map<String, dynamic> status) =>
+      _storage.write(key: _syncStatusKey(userId), value: jsonEncode(status));
 
   String _prefix(String userId, String familyId) =>
       'family_guild.$userId.$familyId';
@@ -379,9 +389,13 @@ class OfflineStore {
     if (client.auth.currentUser?.id != userId) return;
     try {
       await client.functions.invoke('google-calendar-sync', body: {'action': 'sync'});
-    } catch (_) {
-      // The Chronicle and its offline outbox remain usable if Google is offline.
-      // The settings page reports actionable sync errors when opened.
+    } catch (error) {
+      final previous = await readSyncStatus(userId);
+      await _writeSyncStatus(userId, {
+        ...previous,
+        'google_error': error.toString(),
+        'google_attempted_at': DateTime.now().toUtc().toIso8601String(),
+      });
     }
   }
 
