@@ -433,7 +433,9 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
       break;
     } catch (_) { /* Try another authorised family connection. */ }
   }
-  if (!token) throw new Error("The Google account that owns the shared calendar must reconnect.");
+  if (!token) throw new Error("A connected Google account must reconnect.");
+  const createdBy = state.calendar_owner_user_id ?? orderedConnections[0]?.user_id;
+  if (!createdBy) throw new Error("No connected family account is available to own imported events.");
   const calendar = encodeURIComponent(state.calendar_id);
   const latestRemote = conflict.google_snapshot;
   if (choice === "keep_local") {
@@ -472,7 +474,7 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     if (!latestRemote || !latestRemote.id || latestRemote.status === "cancelled" || latestRemote.status === "missing") {
       if (event) await admin.from("family_events").delete().eq("id", event.id);
     } else {
-      const mapped = localEventFromGoogle(latestRemote, familyId, state.calendar_owner_user_id);
+      const mapped = localEventFromGoogle(latestRemote, familyId, createdBy);
       if (!mapped) throw new Error("The Google version of this event cannot be imported.");
       if (event) {
         const { id, family_id, ...fields } = mapped;
