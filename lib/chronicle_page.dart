@@ -408,7 +408,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
                 Text('SELECT A DATE TO VIEW OR ADD EVENTS', style: TextStyle(color: parchment, fontSize: 11)),
 
               ])),
-              OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!),
+              OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!, onResolved: load),
               const SizedBox(height: 10),
               _monthCalendar(),
               const SizedBox(height: 18),
