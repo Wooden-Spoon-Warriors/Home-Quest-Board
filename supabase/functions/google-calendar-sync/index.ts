@@ -153,8 +153,8 @@ function localEventFromGoogle(event: any, familyId: string, createdBy: string) {
 async function syncFamily(admin: any, familyId: string) {
   const { data: connections, error: connectionError } = await admin
     .from("google_calendar_connections")
-    .select("user_id, google_email, refresh_token_ciphertext, refresh_token_iv")
-    .eq("family_id", familyId);
+    .select("user_id, google_email, refresh_token_ciphertext, refresh_token_iv, connected_at")
+    .eq("family_id", familyId).order("connected_at", { ascending: true });
   if (connectionError) throw connectionError;
   if (!connections?.length) return { skipped: true, reason: "No Google accounts are connected." };
 
