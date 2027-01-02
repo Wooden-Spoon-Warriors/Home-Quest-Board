@@ -1,0 +1,88 @@
+-- Family-level Google Calendar sync state and event metadata.
+-- All OAuth credentials, sync cursors, conflicts and tombstones remain server-only.
+
+create table if not exists public.family_google_calendar_state (
+  family_id uuid primary key references public.families(id) on delete cascade,
+  calendar_id text,
+  calendar_name text not null default 'The Family Guild',
+  calendar_owner_user_id uuid references auth.users(id) on delete set null,
+  sync_token text,
+  last_synced_at timestamptz,
+  sync_lock_until timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.google_calendar_connections
+  alter column calendar_id drop not null,
+  alter column calendar_id drop default;
+
+update public.google_calendar_connections set calendar_id = null;
+
+alter table public.family_events
+  add column if not exists google_etag text,
+  add column if not exists google_updated_at timestamptz,
+  add column if not exists google_synced_at timestamptz,
+  add column if not exists google_sync_error text;
+
+create table if not exists public.google_calendar_event_tombstones (
+  id bigint generated always as identity primary key,
+  family_id uuid not null references public.families(id) on delete cascade,
+  family_event_id uuid not null,
+  google_event_id text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists google_calendar_event_tombstones_family_idx
+  on public.google_calendar_event_tombstones(family_id, created_at);
+
+create table if not exists public.google_calendar_sync_conflicts (
+  id uuid primary key default gen_random_uuid(),
+  family_id uuid not null references public.families(id) on delete cascade,
+  family_event_id uuid not null,
+  local_snapshot jsonb not null,
+  google_snapshot jsonb not null,
+  detected_at timestamptz not null default now(),
+  resolved_at timestamptz,
+  resolution text
+);
+
+alter table public.family_google_calendar_state enable row level security;
+alter table public.google_calendar_event_tombstones enable row level security;
+alter table public.google_calendar_sync_conflicts enable row level security;
+
+revoke all on table public.family_google_calendar_state from anon, authenticated;
+revoke all on table public.google_calendar_event_tombstones from anon, authenticated;
+revoke all on table public.google_calendar_sync_conflicts from anon, authenticated;
+grant all on table public.family_google_calendar_state to service_role;
+grant all on table public.google_calendar_event_tombstones to service_role;
+grant all on table public.google_calendar_sync_conflicts to service_role;
+grant usage, select on sequence public.google_calendar_event_tombstones_id_seq to service_role;
+
+create or replace function public.capture_family_event_google_tombstone()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if old.google_event_id is not null then
+    insert into public.google_calendar_event_tombstones
+      (family_id, family_event_id, google_event_id)
+    values (old.family_id, old.id, old.google_event_id);
+  end if;
+  return old;
+end;
+$$;
+
+drop trigger if exists family_events_google_tombstone on public.family_events;
+create trigger family_events_google_tombstone
+  before delete on public.family_events
+  for each row execute function public.capture_family_event_google_tombstone();
+
+comment on table public.family_google_calendar_state is
+  'Server-only canonical shared Google Calendar ID and incremental sync cursor per family.';
+comment on table public.google_calendar_event_tombstones is
+  'Server-only outbound deletion queue for events removed from the Family Guild.';
+comment on table public.google_calendar_sync_conflicts is
+  'Server-only snapshots of simultaneous local and Google Calendar edits.';
