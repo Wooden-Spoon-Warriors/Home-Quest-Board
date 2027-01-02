@@ -111,14 +111,23 @@ language plpgsql
 set search_path = ''
 as $set_updated_at$
 begin
-  new.updated_at = now();
+  -- A changed google_synced_at marks an update written by the sync worker.
+  -- Keep updated_at aligned to that exact marker so it is not mistaken for
+  -- a subsequent local edit. Ordinary app edits always receive database time.
+  if tg_op = 'INSERT' then
+    new.updated_at = coalesce(new.google_synced_at, now());
+  elsif new.google_synced_at is distinct from old.google_synced_at then
+    new.updated_at = new.google_synced_at;
+  else
+    new.updated_at = now();
+  end if;
   return new;
 end;
 $set_updated_at$;
 
 drop trigger if exists family_events_set_updated_at on public.family_events;
 create trigger family_events_set_updated_at
-  before update on public.family_events
+  before insert or update on public.family_events
   for each row execute function public.set_family_event_updated_at();
 
 -- Atomic family-level sync lease prevents overlapping cron/app sync requests.
