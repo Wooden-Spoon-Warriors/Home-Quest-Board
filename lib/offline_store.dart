@@ -188,7 +188,12 @@ class OfflineStore {
     final cached = await readRows(userId, familyId, table);
     if (cached != null) {
       cached.removeWhere((row) => row['id']?.toString() == id);
-      if (operation != 'delete' && data != null) cached.add(data);
+      if (operation != 'delete' && data != null) {
+        final local = operation == 'update' && base != null
+            ? <String, dynamic>{...base, ...data}
+            : Map<String, dynamic>.from(data);
+        cached.add(local);
+      }
       await saveRows(userId, familyId, table, cached);
     }
   }
