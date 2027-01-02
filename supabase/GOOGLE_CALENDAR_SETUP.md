@@ -55,7 +55,7 @@ The app checks Google Calendar every five minutes while The Chronicle is active.
 
 ## Automatic synchronisation while the app is closed
 
-Supabase Cron and Vault can invoke the Edge Function every five minutes. In Supabase Dashboard → SQL Editor, run the following after replacing the two placeholders with your project's service-role key and the exact cron secret saved in Edge Function Secrets:
+Supabase Cron and Vault can invoke the Edge Function every five minutes. Ensure the `pg_cron`, `pg_net`, and Vault extensions are enabled under Database → Extensions. In Supabase Dashboard → SQL Editor, run the following after replacing the two placeholders with your project's service-role key and the exact cron secret saved in Edge Function Secrets:
 
 ```sql
 select vault.create_secret(
