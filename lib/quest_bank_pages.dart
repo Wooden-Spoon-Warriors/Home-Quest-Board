@@ -72,6 +72,10 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
           data.add(cached??[]);
         }
       }
+      if(role=='offline'){
+        final mine=data[0].where((member)=>member['user_id']?.toString()==user.id);
+        if(mine.isNotEmpty)role=mine.first['role']?.toString()??role;
+      }
       if(!mounted)return;
       setState((){
         familyId=id;isParent=role=='parent';members=data[0];quests=data[1];
