@@ -354,6 +354,78 @@ async function syncFamily(admin: any, familyId: string) {
   }
 }
 
+
+async function resolveConflict(admin: any, familyId: string, conflictId: string, choice: string) {
+  if (choice !== "keep_local" && choice !== "use_google") throw new Error("Choose a valid conflict resolution.");
+  const { data: conflict, error } = await admin.from("google_calendar_sync_conflicts")
+    .select("*").eq("id", conflictId).eq("family_id", familyId).is("resolved_at", null).maybeSingle();
+  if (error) throw error;
+  if (!conflict) throw new Error("This conflict has already been resolved or no longer exists.");
+  const { data: event, error: eventError } = await admin.from("family_events")
+    .select("*").eq("id", conflict.family_event_id).eq("family_id", familyId).maybeSingle();
+  if (eventError) throw eventError;
+  const { data: state, error: stateError } = await admin.from("family_google_calendar_state")
+    .select("calendar_id, calendar_owner_user_id").eq("family_id", familyId).maybeSingle();
+  if (stateError) throw stateError;
+  if (!state?.calendar_id) throw new Error("The shared Google Calendar has not been created yet.");
+  const { data: connections, error: connectionError } = await admin.from("google_calendar_connections")
+    .select("user_id, refresh_token_ciphertext, refresh_token_iv")
+    .eq("family_id", familyId);
+  if (connectionError) throw connectionError;
+  let token: string | null = null;
+  for (const connection of connections ?? []) {
+    try {
+      if (state.calendar_owner_user_id && connection.user_id !== state.calendar_owner_user_id) continue;
+      token = await refreshAccessToken(await decryptToken(connection.refresh_token_ciphertext, connection.refresh_token_iv));
+      break;
+    } catch (_) { /* Try another authorised family connection. */ }
+  }
+  if (!token) throw new Error("The Google account that owns the shared calendar must reconnect.");
+  const calendar = encodeURIComponent(state.calendar_id);
+  if (choice === "keep_local") {
+    if (!event) throw new Error("The Family Guild version of this event no longer exists.");
+    const remoteId = event.google_event_id;
+    const payload = eventPayload(event);
+    let remote: any;
+    if (remoteId) {
+      remote = await googleRequest(token, "/calendars/" + calendar + "/events/" + encodeURIComponent(remoteId), {
+        method: "PATCH",
+        headers: event.google_etag ? { "If-Match": event.google_etag } : {},
+        body: JSON.stringify(payload),
+      });
+    } else {
+      remote = await googleRequest(token, "/calendars/" + calendar + "/events", {
+        method: "POST", body: JSON.stringify(payload),
+      });
+    }
+    await admin.from("family_events").update({
+      google_event_id: remote.id, google_etag: remote.etag ?? null,
+      google_updated_at: remote.updated ?? null, google_synced_at: new Date().toISOString(),
+      google_sync_error: null,
+    }).eq("id", event.id);
+  } else {
+    const remote = conflict.google_snapshot;
+    if (!remote || !remote.id || remote.status === "cancelled") {
+      if (event) await admin.from("family_events").delete().eq("id", event.id);
+    } else {
+      const mapped = localEventFromGoogle(remote, familyId);
+      if (!mapped) throw new Error("The Google version of this event cannot be imported.");
+      if (event) {
+        const { id, family_id, ...fields } = mapped;
+        await admin.from("family_events").update({
+          ...fields, google_synced_at: new Date().toISOString(), google_sync_error: null,
+        }).eq("id", event.id);
+      } else {
+        await admin.from("family_events").insert(mapped);
+      }
+    }
+  }
+  await admin.from("google_calendar_sync_conflicts").update({
+    resolved_at: new Date().toISOString(), resolution: choice,
+  }).eq("id", conflictId);
+  return { resolved: true, resolution: choice };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST required." }, 405);
@@ -385,7 +457,11 @@ Deno.serve(async (req: Request) => {
         .select("family_id").eq("user_id", userData.user.id).maybeSingle();
       if (memberError) throw memberError;
       if (!member) return json({ error: "Your account is not linked to a family." }, 403);
-      familyIds = [String(member.family_id)];
+      const familyId = String(member.family_id);
+      if (body.action === "resolve") {
+        return json(await resolveConflict(admin, familyId, String(body.conflict_id ?? ""), String(body.resolution ?? "")));
+      }
+      familyIds = [familyId];
     }
 
     const results = [];
