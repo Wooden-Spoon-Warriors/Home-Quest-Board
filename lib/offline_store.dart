@@ -121,6 +121,22 @@ class OfflineStore {
     }
   }
 
+  Future<List<Map<String, dynamic>>> overlayPending(
+      String userId, String familyId, String table,
+      List<Map<String, dynamic>> serverRows) async {
+    final rows = serverRows.map((row) => Map<String, dynamic>.from(row)).toList();
+    final queue = await _readQueue(userId, familyId);
+    for (final item in queue.where((item) =>
+        item['table'] == table && item['status'] != 'synced')) {
+      final id = item['id'].toString();
+      rows.removeWhere((row) => row['id']?.toString() == id);
+      if (item['operation'] != 'delete' && item['data'] is Map) {
+        rows.add(Map<String, dynamic>.from(item['data'] as Map));
+      }
+    }
+    return rows;
+  }
+
   bool isNetworkFailure(Object error) {
     final message = error.toString().toLowerCase();
     return message.contains('socketexception') ||
