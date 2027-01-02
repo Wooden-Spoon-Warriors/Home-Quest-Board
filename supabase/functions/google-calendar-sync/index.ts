@@ -129,25 +129,16 @@ async function syncFamily(admin: any, familyId: string) {
   if (connectionError) throw connectionError;
   if (!connections?.length) return { skipped: true, reason: "No Google accounts are connected." };
 
-  const { data: existingState, error: stateError } = await admin
-    .from("family_google_calendar_state").select("*").eq("family_id", familyId).maybeSingle();
-  if (stateError) throw stateError;
-
-  const now = Date.now();
-  if (existingState?.sync_lock_until && new Date(existingState.sync_lock_until).getTime() > now) {
-    return { skipped: true, reason: "A calendar sync is already running." };
-  }
-  const lockUntil = new Date(now + 4 * 60 * 1000).toISOString();
-  const { error: lockError } = await admin.from("family_google_calendar_state").upsert({
-    family_id: familyId,
-    calendar_id: existingState?.calendar_id ?? null,
-    calendar_name: existingState?.calendar_name ?? "The Family Guild",
-    calendar_owner_user_id: existingState?.calendar_owner_user_id ?? null,
-    sync_token: existingState?.sync_token ?? null,
-    sync_lock_until: lockUntil,
-    updated_at: new Date().toISOString(),
+  const lockUntil = new Date(Date.now() + 4 * 60 * 1000).toISOString();
+  const { data: acquired, error: lockError } = await admin.rpc("acquire_family_google_calendar_sync_lock", {
+    p_family_id: familyId, p_lock_until: lockUntil,
   });
   if (lockError) throw lockError;
+  if (acquired !== true) return { skipped: true, reason: "A calendar sync is already running." };
+
+  const { data: existingState, error: stateError } = await admin
+    .from("family_google_calendar_state").select("*").eq("family_id", familyId).single();
+  if (stateError) throw stateError;
 
   try {
     const accessTokens: Array<{ userId: string; email: string; token: string }> = [];
