@@ -87,7 +87,7 @@ class AppUpdateService {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: _updateParchment,
         title: const Text('A GUILD UPDATE IS AVAILABLE', style: TextStyle(color: _updateInk, fontWeight: FontWeight.bold)),
-        content: Text('Build $build is ready to install. Your family data and login will be kept.', style: const TextStyle(color: ink)),
+        content: Text('Build $build is ready to install. Your family data and login will be kept.', style: const TextStyle(color: _updateInk)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('LATER', style: TextStyle(color: _updateTimber))),
           ElevatedButton(style: _updateButtonStyle, onPressed: () async {
@@ -124,8 +124,9 @@ class AppUpdateService {
       }),
     );
     try {
+      final client = http.Client();
       final request = http.Request('GET', Uri.parse(url));
-      final streamed = await http.Client().send(request).timeout(const Duration(minutes: 3));
+      final streamed = await client.send(request).timeout(const Duration(minutes: 3));
       if (streamed.statusCode != 200) throw Exception('APK download failed (${streamed.statusCode}).');
       final total = streamed.contentLength;
       final bytes = <int>[];
@@ -141,6 +142,7 @@ class AppUpdateService {
       final directory = await getApplicationSupportDirectory();
       final apkFile = File('${directory.path}/family-guild-update.apk');
       await apkFile.writeAsBytes(bytes, flush: true);
+      client.close();
       if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
       final result = await OpenFilex.open(apkFile.path, type: 'application/vnd.android.package-archive');
       if (result.type != ResultType.done && context.mounted) {
