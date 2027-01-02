@@ -146,6 +146,20 @@ jobs:
                         'signingConfig = signingConfigs.getByName("release")')
           p.write_text(s)
           PY
+      - name: Report Android OAuth identifiers
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "Android application identifiers:"
+          grep -E '^[[:space:]]*(namespace|applicationId)[[:space:]]*=' android/app/build.gradle.kts || true
+          if [ -f android/app/family-guild-release.jks ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "Release certificate SHA-1 (safe to use as an OAuth Android certificate fingerprint):"
+            keytool -list -v -keystore android/app/family-guild-release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" | awk '/SHA1:/{print $2; found=1} END {if (!found) exit 1}'
+          else
+            echo "Release signing key is not available in this build; no stable SHA-1 can be reported."
+          fi
       - name: Install dependencies
         run: flutter pub get
       - name: Build release APK
