@@ -188,6 +188,26 @@ class _SectionPageState extends State<SectionPage> {
 
   void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
 
+  Future<List<Map<String, dynamic>>> loadCachedChildTable(
+      String table, String filterField, String filterValue, String orderField) async {
+    final user = client.auth.currentUser!;
+    final family = familyId!;
+    final store = OfflineStore.instance;
+    try {
+      final result = await client.from(table).select()
+          .eq(filterField, filterValue).order(orderField);
+      final rows = await store.overlayPending(user.id, family, table,
+          List<Map<String, dynamic>>.from(result));
+      await store.saveRows(user.id, family, table, rows);
+      return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
+    } catch (_) {
+      final cached = await store.readRows(user.id, family, table);
+      if (cached == null) return [];
+      final rows = await store.overlayPending(user.id, family, table, cached);
+      return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
+    }
+  }
+
   Future<void> mutateOfflineAware(String table, String operation,
       {Map<String, dynamic>? data, Map<String, dynamic>? base}) async {
     final userId = client.auth.currentUser!.id;
@@ -302,7 +322,7 @@ class _SectionPageState extends State<SectionPage> {
     final v = await form('Add shopping item', const ['Item', 'Quantity']);
     if (v == null) return;
     try {
-      await client.from('shopping_items').insert({'family_id': familyId, 'name': v['Item'], 'quantity': v['Quantity'], 'created_by': client.auth.currentUser!.id});
+      await mutateOfflineAware('shopping_items', 'insert', data: {'family_id': familyId, 'name': v['Item'], 'quantity': v['Quantity'], 'created_by': client.auth.currentUser!.id});
       if (mounted) setState(() {});
     } catch (e) { message('Could not add item: $e'); }
   }
@@ -310,7 +330,7 @@ class _SectionPageState extends State<SectionPage> {
   Future<void> addChecklist(String adventureId) async {
     final v = await form('Add preparation task', const ['Task']);
     if (v == null) return;
-    try { await client.from('adventure_checklist_items').insert({'adventure_id': adventureId, 'title': v['Task']}); if (mounted) setState(() {}); }
+    try { await mutateOfflineAware('adventure_checklist_items', 'insert', data: {'adventure_id': adventureId, 'title': v['Task']}); if (mounted) setState(() {}); }
     catch (e) { message('Could not add task: $e'); }
   }
 
@@ -338,12 +358,12 @@ class _SectionPageState extends State<SectionPage> {
     if (rows.isEmpty) const ParchmentPanel(child: Text('No meals planned yet.', style: TextStyle(color: ink))),
     const SizedBox(height: 12),
     const Text('SHOPPING LIST', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
-    FutureBuilder<List<Map<String, dynamic>>>(future: client.from('shopping_items').select().eq('family_id', familyId ?? '').order('created_at'), builder: (context, snap) {
+    FutureBuilder<List<Map<String, dynamic>>>(future: loadCachedChildTable('shopping_items', 'family_id', familyId ?? '', 'created_at'), builder: (context, snap) {
       if (snap.hasError) return ParchmentPanel(child: Text(snap.error.toString(), style: const TextStyle(color: ink)));
       final items = snap.data ?? [];
       return Column(children: [
         for (final item in items) ParchmentPanel(child: Row(children: [
-          Checkbox(value: item['checked'] == true, activeColor: forest, onChanged: (v) async { await client.from('shopping_items').update({'checked': v}).eq('id', item['id']); if (mounted) setState(() {}); }),
+          Checkbox(value: item['checked'] == true, activeColor: forest, onChanged: (v) async { try { await mutateOfflineAware('shopping_items', 'update', data: {'checked': v}, base: item); if (mounted) setState(() {}); } catch (e) { message('Could not update item: $e'); } }),
           Expanded(child: Text(item['name'].toString() + ' ' + (item['quantity'] ?? '').toString(), style: TextStyle(color: ink, decoration: item['checked'] == true ? TextDecoration.lineThrough : null))),
           IconButton(onPressed: () => remove('shopping_items', item, item['name'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
         ])),
@@ -361,11 +381,11 @@ class _SectionPageState extends State<SectionPage> {
   Widget adventuresView() => Column(children: [
     for (final r in rows) ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       card(r['title'].toString(), r['adventure_type'].toString() + ' • ' + (r['starts_on']?.toString() ?? 'Date to decide'), [r['location'], r['estimated_cost'] == null ? '' : 'Estimated cost: £' + r['estimated_cost'].toString(), r['booking_url'], r['notes']].where((x) => x != null && x.toString().isNotEmpty).join('\n'), () => saveAdventure(r), () => remove('adventures', r, r['title'].toString())),
-      FutureBuilder<List<Map<String, dynamic>>>(future: client.from('adventure_checklist_items').select().eq('adventure_id', r['id']).order('sort_order'), builder: (context, snap) {
+      FutureBuilder<List<Map<String, dynamic>>>(future: loadCachedChildTable('adventure_checklist_items', 'adventure_id', r['id'].toString(), 'sort_order'), builder: (context, snap) {
         final tasks = snap.data ?? [];
         return Column(children: [
           for (final t in tasks) Row(children: [
-            Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async { await client.from('adventure_checklist_items').update({'checked': v}).eq('id', t['id']); if (mounted) setState(() {}); }),
+            Checkbox(value: t['checked'] == true, activeColor: forest, onChanged: (v) async { try { await mutateOfflineAware('adventure_checklist_items', 'update', data: {'checked': v}, base: t); if (mounted) setState(() {}); } catch (e) { message('Could not update task: $e'); } }),
             Expanded(child: Text(t['title'].toString(), style: const TextStyle(color: ink))),
             IconButton(onPressed: () => remove('adventure_checklist_items', t, t['title'].toString()), icon: const Icon(Icons.delete_outline, color: timber)),
           ]),
