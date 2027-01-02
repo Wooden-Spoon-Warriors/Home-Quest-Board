@@ -19,6 +19,7 @@ class _SectionPageState extends State<SectionPage> {
   bool loading = true;
   String? error;
   List<Map<String, dynamic>> rows = [];
+  List<Map<String, dynamic>> chronicleEvents = [];
   RealtimeChannel? channel;
 
   String get name => widget.section.title;
@@ -54,6 +55,7 @@ class _SectionPageState extends State<SectionPage> {
       store.startAutomaticSync(user.id, id);
       await store.syncPending(user.id, id);
       List<Map<String, dynamic>> data = [];
+      List<Map<String, dynamic>> calendarEvents = [];
       if (table.isNotEmpty) {
         try {
           final query = client.from(table).select().eq('family_id', id);
@@ -68,8 +70,19 @@ class _SectionPageState extends State<SectionPage> {
           if (data.isEmpty && await store.lastSavedAt(user.id, id, table) == null) rethrow;
         }
       }
+      if (kitchen) {
+        try {
+          final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
+          calendarEvents = await store.overlayPending(user.id, id, 'family_events',
+              List<Map<String, dynamic>>.from(result));
+          await store.saveRows(user.id, id, 'family_events', calendarEvents);
+        } catch (e) {
+          if (!store.isNetworkFailure(e)) rethrow;
+          calendarEvents = await store.readRows(user.id, id, 'family_events') ?? [];
+        }
+      }
       if (!mounted) return;
-      setState(() { familyId = id; rows = data; loading = false; error = null; });
+      setState(() { familyId = id; rows = data; chronicleEvents = calendarEvents; loading = false; error = null; });
       subscribe(id);
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); loading = false; });
@@ -293,6 +306,29 @@ class _SectionPageState extends State<SectionPage> {
 
   String _dateKey(DateTime date) => DateTime(date.year, date.month, date.day).toIso8601String().substring(0, 10);
 
+  List<Map<String, dynamic>> _busyEveningEvents(DateTime day) {
+    final dinnerStart = DateTime(day.year, day.month, day.day, 17);
+    final dinnerEnd = DateTime(day.year, day.month, day.day, 21);
+    return chronicleEvents.where((event) {
+      final rawStart = event['starts_at']?.toString();
+      if (rawStart == null) return false;
+      final start = DateTime.tryParse(rawStart)?.toLocal();
+      if (start == null) return false;
+      if (event['all_day'] == true) {
+        final rawEnd = event['ends_at']?.toString();
+        final end = rawEnd == null ? start : DateTime.tryParse(rawEnd)?.toLocal() ?? start;
+        final dayStart = DateTime(day.year, day.month, day.day);
+        final dayEnd = dayStart.add(const Duration(days: 1));
+        return start.isBefore(dayEnd) && !end.isBefore(dayStart);
+      }
+      final rawEnd = event['ends_at']?.toString();
+      final end = rawEnd == null ? start : DateTime.tryParse(rawEnd)?.toLocal() ?? start;
+      return start.isBefore(dinnerEnd) && end.isAfter(dinnerStart);
+    }).toList()..sort((a, b) =>
+      (DateTime.tryParse(a['starts_at'].toString()) ?? DateTime(1900)).compareTo(
+        DateTime.tryParse(b['starts_at'].toString()) ?? DateTime(1900)));
+  }
+
   Future<void> planDinner(DateTime initialDate, [Map<String, dynamic>? row]) async {
     final recipes = await loadCachedChildTable('recipes', 'family_id', familyId!, 'name');
     if (recipes.isEmpty) {
@@ -435,9 +471,25 @@ class _SectionPageState extends State<SectionPage> {
           ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][day.weekday - 1].toUpperCase() + ' • ${_displayDate(day)}',
           style: const TextStyle(color: paper, fontWeight: FontWeight.bold),
         )),
-        ...rows.where((r) => r['meal_date']?.toString() == _dateKey(day)).map((meal) =>
-          card(meal['meal_name'].toString(), meal['recipe_id'] == null ? 'Quick meal' : 'Saved recipe',
-            meal['notes']?.toString() ?? '', () => planDinner(day, meal), () => removeMeal(meal))),
+        ...rows.where((r) => r['meal_date']?.toString() == _dateKey(day)).expand((meal) {
+          final clashes = _busyEveningEvents(day);
+          return <Widget>[
+            card(meal['meal_name'].toString(), meal['recipe_id'] == null ? 'Quick meal' : 'Saved recipe',
+              meal['notes']?.toString() ?? '', () => planDinner(day, meal), () => removeMeal(meal)),
+            if (clashes.isNotEmpty)
+              ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('BUSY EVENING', style: TextStyle(color: timber, fontWeight: FontWeight.bold)),
+                for (final event in clashes)
+                  Padding(padding: const EdgeInsets.only(top: 3), child: Text(
+                    '• ${event['title'] ?? 'Family event'}${event['all_day'] == true ? ' (all day)' : ''}',
+                    style: const TextStyle(color: ink))),
+                Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                  onPressed: () => planDinner(day, meal),
+                  icon: const Icon(Icons.swap_horiz, color: forest),
+                  label: const Text('REVIEW / MOVE DINNER', style: TextStyle(color: forest)))),
+              ])),
+          ];
+        }),
         if (!rows.any((r) => r['meal_date']?.toString() == _dateKey(day)))
           ParchmentPanel(child: Row(children: [
             const Expanded(child: Text('Dinner not planned', style: TextStyle(color: ink))),
