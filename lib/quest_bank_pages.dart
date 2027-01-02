@@ -227,6 +227,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
       choice:'Assignee',options:options,selected:selected);
     if(v==null)return;
     try{
+      if(v['Quest title']!.trim().isEmpty)throw const FormatException('Enter a quest title.');
       final gold=int.parse(v['Gold reward']!.isEmpty?'0':v['Gold reward']!);
       final xp=int.parse(v['XP reward']!.isEmpty?'0':v['XP reward']!);
       if(gold<0||xp<0)throw const FormatException('Gold and XP cannot be negative.');
