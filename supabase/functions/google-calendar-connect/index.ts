@@ -143,7 +143,7 @@ Deno.serve(async (req: Request) => {
     };
     const { error: saveError } = await admin.from("google_calendar_connections").upsert({
       family_id: familyId, user_id: user.id, google_email: googleEmail,
-      calendar_id: "primary",
+      calendar_id: null,
       refresh_token_ciphertext: encrypted.ciphertext,
       refresh_token_iv: encrypted.iv, updated_at: new Date().toISOString(),
     });
