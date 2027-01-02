@@ -43,7 +43,11 @@ alter table public.meal_plans
 -- This allows later refresh/removal logic to leave manual and checked items alone.
 alter table public.shopping_items
   add column is_auto_generated boolean not null default false,
-  add column source_recipe_ingredient_id uuid,\n  add constraint shopping_items_source_ingredient_family_fkey\n    foreign key (source_recipe_ingredient_id, family_id)\n    references public.recipe_ingredients(id, family_id)\n    on delete set null (source_recipe_ingredient_id);
+  add column source_recipe_ingredient_id uuid,
+  add constraint shopping_items_source_ingredient_family_fkey
+    foreign key (source_recipe_ingredient_id, family_id)
+    references public.recipe_ingredients(id, family_id)
+    on delete set null (source_recipe_ingredient_id);
 
 create index recipes_family_name_idx on public.recipes(family_id, name);
 create index recipe_ingredients_recipe_sort_idx
