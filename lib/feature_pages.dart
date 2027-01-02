@@ -49,6 +49,7 @@ class _SectionPageState extends State<SectionPage> {
         if (id == null) rethrow;
       }
       final table = chronicle ? 'family_events' : kitchen ? 'meal_plans' : heirlooms ? 'child_profiles' : adventures ? 'adventures' : '';
+      await store.syncPending(user.id, id);
       List<Map<String, dynamic>> data = [];
       if (table.isNotEmpty) {
         try {
@@ -56,6 +57,7 @@ class _SectionPageState extends State<SectionPage> {
           if (chronicle) data = await query.order('starts_at');
           else if (kitchen) data = await query.order('meal_date');
           else data = await query.order('created_at');
+          data = await store.overlayPending(user.id, id, table, data);
           await store.saveRows(user.id, id, table, data);
         } catch (_) {
           data = await store.readRows(user.id, id, table) ?? [];
@@ -186,9 +188,34 @@ class _SectionPageState extends State<SectionPage> {
 
   void message(String text) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text))); }
 
+  Future<void> mutateOfflineAware(String table, String operation,
+      {Map<String, dynamic>? data, Map<String, dynamic>? base}) async {
+    final userId = client.auth.currentUser!.id;
+    final family = familyId!;
+    final id = base?['id']?.toString() ?? data?['id']?.toString() ?? OfflineStore.instance.newId();
+    if (data != null) data['id'] = id;
+    try {
+      if (operation == 'insert') {
+        await client.from(table).insert(data!);
+      } else if (operation == 'update') {
+        final update = Map<String, dynamic>.from(data!)..remove('id');
+        await client.from(table).update(update).eq('id', id);
+      } else {
+        await client.from(table).delete().eq('id', id);
+      }
+    } catch (e) {
+      if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
+      await OfflineStore.instance.queueMutation(
+        userId: userId, familyId: family, table: table, operation: operation,
+        id: id, data: data, base: base,
+      );
+      message('Saved on this device. It will sync when you are back online.');
+    }
+  }
+
   Future<void> remove(String table, Map<String, dynamic> row, String title) async {
     if (!await confirmDelete(title)) return;
-    try { await client.from(table).delete().eq('id', row['id']); await load(); }
+    try { await mutateOfflineAware(table, 'delete', base: row); await load(); }
     catch (e) { message('Could not delete: $e'); }
   }
 
@@ -213,8 +240,8 @@ class _SectionPageState extends State<SectionPage> {
         'all_day': true, 'person': v['Person'], 'category': v['Category'],
         'location': v['Location'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id,
       };
-      if (row == null) await client.from('family_events').insert(data);
-      else { data.remove('created_by'); await client.from('family_events').update(data).eq('id', row['id']); }
+      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('family_events', 'insert', data: data); }
+      else { data.remove('created_by'); await mutateOfflineAware('family_events', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save event: $e'); }
   }
@@ -227,8 +254,8 @@ class _SectionPageState extends State<SectionPage> {
     try {
       final date = DateTime.parse(v['Date']!);
       final data = {'family_id': familyId, 'meal_name': v['Meal'], 'meal_date': date.toIso8601String().substring(0, 10), 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
-      if (row == null) await client.from('meal_plans').insert(data);
-      else { data.remove('created_by'); await client.from('meal_plans').update(data).eq('id', row['id']); }
+      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('meal_plans', 'insert', data: data); }
+      else { data.remove('created_by'); await mutateOfflineAware('meal_plans', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save meal: $e'); }
   }
@@ -241,8 +268,8 @@ class _SectionPageState extends State<SectionPage> {
     try {
       final dob = v['Date of birth']!;
       final data = {'family_id': familyId, 'name': v['Name'], 'date_of_birth': dob.isEmpty ? null : DateTime.parse(dob).toIso8601String().substring(0, 10), 'notes': v['Notes']};
-      if (row == null) await client.from('child_profiles').insert(data);
-      else await client.from('child_profiles').update(data).eq('id', row['id']);
+      if (row == null) await mutateOfflineAware('child_profiles', 'insert', data: data);
+      else await mutateOfflineAware('child_profiles', 'update', data: data, base: row);
       await load();
     } catch (e) { message('Could not save profile: $e'); }
   }
@@ -265,8 +292,8 @@ class _SectionPageState extends State<SectionPage> {
       String? date(String s) => s.isEmpty ? null : DateTime.parse(s).toIso8601String().substring(0, 10);
       final cost = v['Estimated cost (£)']!.isEmpty ? null : double.parse(v['Estimated cost (£)']!);
       final data = {'family_id': familyId, 'title': v['Title'], 'adventure_type': v[fields[1]], 'starts_on': date(v[fields[2]]!), 'ends_on': date(v[fields[3]]!), 'location': v['Location'], 'estimated_cost': cost, 'booking_url': v['Booking link'], 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
-      if (row == null) await client.from('adventures').insert(data);
-      else { data.remove('created_by'); await client.from('adventures').update(data).eq('id', row['id']); }
+      if (row == null) { data['created_by'] = client.auth.currentUser!.id; await mutateOfflineAware('adventures', 'insert', data: data); }
+      else { data.remove('created_by'); await mutateOfflineAware('adventures', 'update', data: data, base: row); }
       await load();
     } catch (e) { message('Could not save adventure: $e'); }
   }
