@@ -389,6 +389,13 @@ class OfflineStore {
     if (client.auth.currentUser?.id != userId) return;
     try {
       await client.functions.invoke('google-calendar-sync', body: {'action': 'sync'});
+      final previous = await readSyncStatus(userId);
+      await _writeSyncStatus(userId, {
+        ...previous,
+        'google_last_success_at': DateTime.now().toUtc().toIso8601String(),
+        'google_error': null,
+        'google_attempted_at': DateTime.now().toUtc().toIso8601String(),
+      });
     } catch (error) {
       final previous = await readSyncStatus(userId);
       await _writeSyncStatus(userId, {
