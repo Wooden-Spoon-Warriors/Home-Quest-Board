@@ -91,7 +91,8 @@ class _ChroniclePageState extends State<ChroniclePage> {
       if (results.isNotEmpty) {
         final result = Map<String, dynamic>.from(results.first);
         if (result['error'] != null) {
-          _message('Google Calendar sync failed: ${result['error']}');
+          final syncError = result['error'];
+          _message('Google Calendar sync failed: $syncError');
         } else if (result['skipped'] == true) {
           _message(result['reason']?.toString() ?? 'Google Calendar sync skipped.');
         } else if ((result['conflicts'] ?? 0) > 0) {
