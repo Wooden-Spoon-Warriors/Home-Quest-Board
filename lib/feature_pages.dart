@@ -155,7 +155,7 @@ class _SectionPageState extends State<SectionPage> {
                 )
               : TextField(
                   controller: controllers[f],
-                  maxLines: f == 'Notes' ? 3 : 1,
+                  maxLines: (f == 'Notes' || f == 'Instructions' || f.startsWith('Ingredients')) ? 5 : 1,
                   decoration: InputDecoration(labelText: f),
                 ),
           ),
