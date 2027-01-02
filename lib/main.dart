@@ -6,6 +6,7 @@ import 'offline_store.dart';
 import 'google_calendar_settings_page.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'update_service.dart';
+import 'guild_hall_dashboard.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
 const paper = Color(0xFFF2E4C3), ink = Color(0xFF392719), brass = Color(0xFFB18A4E);
@@ -387,6 +388,7 @@ class GuildHallPage extends StatefulWidget {
 
 class _GuildHallPageState extends State<GuildHallPage> {
   late Future<Map<String, dynamic>> _guildDetails;
+  final _dashboardKey = GlobalKey<GuildHallDashboardState>();
 
   @override
   void initState() {
@@ -421,6 +423,13 @@ class _GuildHallPageState extends State<GuildHallPage> {
       if (cached == null || cached.isEmpty) rethrow;
       return cached.first;
     }
+  }
+
+  Future<void> _openSection(GuildSection section) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SectionPage(section: section),
+    ));
+    if (mounted) _dashboardKey.currentState?.refresh();
   }
 
   @override
@@ -485,11 +494,14 @@ class _GuildHallPageState extends State<GuildHallPage> {
         Center(child: Text('GUILD HALL', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: ink, letterSpacing: 1))),
         Center(child: Text('The family noticeboard', style: TextStyle(color: timber, fontStyle: FontStyle.italic))),
         Divider(color: brass, thickness: 1.3),
-        Notice(icon: Icons.push_pin, title: "TODAY'S NOTICES", detail: 'Quests, events and reminders will appear here.'),
-        Notice(icon: Icons.calendar_month, title: 'THE CHRONICLE', detail: 'Family events and appointments at a glance.'),
-        Notice(icon: Icons.soup_kitchen, title: 'THE KITCHEN', detail: "Tonight's meal and the shopping list."),
-        Notice(icon: Icons.explore, title: 'UPCOMING ADVENTURES', detail: 'Holidays, days out and celebrations.'),
       ])),
+      GuildHallDashboard(
+        key: _dashboardKey,
+        onOpenChronicle: () => _openSection(sections[0]),
+        onOpenQuests: () => _openSection(sections[3]),
+        onOpenKitchen: () => _openSection(sections[1]),
+        onOpenAdventures: () => _openSection(sections[5]),
+      ),
       const SizedBox(height: 12),
       TimberPlaque(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('CHOOSE YOUR DESTINATION', style: TextStyle(color: paper, fontWeight: FontWeight.bold, letterSpacing: 1)),
