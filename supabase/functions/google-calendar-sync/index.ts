@@ -252,7 +252,7 @@ async function syncFamily(admin: any, familyId: string) {
       const { data: pendingDelete } = await admin.from("google_calendar_event_tombstones")
         .select("id, local_snapshot").eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
       if (pendingDelete && remote.status !== "cancelled") {
-        if (timestampChanged(remote.updated, pendingDelete.local_snapshot?.google_synced_at)) {
+        if (timestampChanged(remote.updated, pendingDelete.local_snapshot?.google_updated_at)) {
           const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
             .eq("family_id", familyId).eq("family_event_id", pendingDelete.local_snapshot.id).is("resolved_at", null).maybeSingle();
           if (!prior) {
@@ -296,7 +296,7 @@ async function syncFamily(admin: any, familyId: string) {
         continue;
       }
       const localChanged = timestampChanged(existing.updated_at ?? existing.created_at, existing.google_synced_at);
-      const remoteChanged = timestampChanged(remote.updated, existing.google_synced_at);
+      const remoteChanged = timestampChanged(remote.updated, existing.google_updated_at);
       if (localChanged && remoteChanged) {
         const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
           .eq("family_id", familyId).eq("family_event_id", existing.id).is("resolved_at", null).maybeSingle();
