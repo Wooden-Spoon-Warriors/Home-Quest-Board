@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'offline_store.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
 import 'quest_bank_pages.dart';
 import 'chronicle_page.dart';
@@ -36,18 +37,33 @@ class _SectionPageState extends State<SectionPage> {
     try {
       final user = client.auth.currentUser;
       if (user == null) throw Exception('You are signed out.');
-      final membership = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
-      final id = membership['family_id'].toString();
+      final store = OfflineStore.instance;
+      String? id;
+      try {
+        final membership = await client.from('family_members')
+            .select('family_id').eq('user_id', user.id).single();
+        id = membership['family_id'].toString();
+        await store.saveFamilyId(user.id, id);
+      } catch (_) {
+        id = await store.readFamilyId(user.id);
+        if (id == null) rethrow;
+      }
       final table = chronicle ? 'family_events' : kitchen ? 'meal_plans' : heirlooms ? 'child_profiles' : adventures ? 'adventures' : '';
       List<Map<String, dynamic>> data = [];
       if (table.isNotEmpty) {
-        final query = client.from(table).select().eq('family_id', id);
-        if (chronicle) data = await query.order('starts_at');
-        else if (kitchen) data = await query.order('meal_date');
-        else data = await query.order('created_at');
+        try {
+          final query = client.from(table).select().eq('family_id', id);
+          if (chronicle) data = await query.order('starts_at');
+          else if (kitchen) data = await query.order('meal_date');
+          else data = await query.order('created_at');
+          await store.saveRows(user.id, id, table, data);
+        } catch (_) {
+          data = await store.readRows(user.id, id, table) ?? [];
+          if (data.isEmpty && await store.lastSavedAt(user.id, id, table) == null) rethrow;
+        }
       }
       if (!mounted) return;
-      setState(() { familyId = id; rows = data; loading = false; });
+      setState(() { familyId = id; rows = data; loading = false; error = null; });
       subscribe(id);
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); loading = false; });
