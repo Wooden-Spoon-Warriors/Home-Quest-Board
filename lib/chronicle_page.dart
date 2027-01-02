@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'guild_notifications.dart';
+import 'offline_store.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, parchment, guildButtonStyle;
 
 class ChroniclePage extends StatefulWidget {
@@ -44,11 +45,27 @@ class _ChroniclePageState extends State<ChroniclePage> {
     try {
       final user = client.auth.currentUser;
       if (user == null) throw Exception('You are signed out.');
-      final member = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
-      final id = member['family_id'].toString();
-      final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
+      final store = OfflineStore.instance;
+      String? id;
+      try {
+        final member = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
+        id = member['family_id'].toString();
+        await store.saveFamilyId(user.id, id);
+      } catch (_) {
+        id = await store.readFamilyId(user.id);
+        if (id == null) rethrow;
+      }
+      List<Map<String, dynamic>> loaded;
+      try {
+        final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
+        loaded = List<Map<String, dynamic>>.from(result);
+        await store.saveRows(user.id, id, 'family_events', loaded);
+      } catch (_) {
+        loaded = await store.readRows(user.id, id, 'family_events') ?? [];
+        if (loaded.isEmpty && await store.lastSavedAt(user.id, id, 'family_events') == null) rethrow;
+      }
       if (!mounted) return;
-      setState(() { familyId = id; events = List<Map<String, dynamic>>.from(result); loading = false; });
+      setState(() { familyId = id; events = loaded; loading = false; error = null; });
       await GuildNotifications.instance.syncEvents(events);
       if (channel == null) {
         channel = client.channel('chronicle-' + id).onPostgresChanges(
