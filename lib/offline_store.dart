@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -131,7 +132,11 @@ class OfflineStore {
       final id = item['id'].toString();
       rows.removeWhere((row) => row['id']?.toString() == id);
       if (item['operation'] != 'delete' && item['data'] is Map) {
-        rows.add(Map<String, dynamic>.from(item['data'] as Map));
+        final local = item['operation'] == 'update' && item['base'] is Map
+            ? <String, dynamic>{...Map<String, dynamic>.from(item['base'] as Map),
+                ...Map<String, dynamic>.from(item['data'] as Map)}
+            : Map<String, dynamic>.from(item['data'] as Map);
+        rows.add(local);
       }
     }
     return rows;
@@ -209,6 +214,28 @@ class OfflineStore {
     } finally {
       _syncing = false;
     }
+  }
+
+  Timer? _syncTimer;
+  String? _timerUserId;
+  String? _timerFamilyId;
+
+  void startAutomaticSync(String userId, String familyId) {
+    if (_timerUserId == userId && _timerFamilyId == familyId && _syncTimer != null) return;
+    _syncTimer?.cancel();
+    _timerUserId = userId;
+    _timerFamilyId = familyId;
+    _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      syncPending(userId, familyId);
+    });
+    syncPending(userId, familyId);
+  }
+
+  void stopAutomaticSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _timerUserId = null;
+    _timerFamilyId = null;
   }
 
   Future<void> clearFamily(String userId, String familyId) async {
