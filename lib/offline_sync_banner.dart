@@ -7,7 +7,8 @@ import 'offline_store.dart';
 class OfflineSyncBanner extends StatefulWidget {
   final String userId;
   final String familyId;
-  const OfflineSyncBanner({super.key, required this.userId, required this.familyId});
+  final Future<void> Function()? onResolved;
+  const OfflineSyncBanner({super.key, required this.userId, required this.familyId, this.onResolved});
 
   @override
   State<OfflineSyncBanner> createState() => _OfflineSyncBannerState();
@@ -52,6 +53,7 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
     await OfflineStore.instance.resolveIssue(
       widget.userId, widget.familyId, queueId, keepLocal: keepLocal);
     await OfflineStore.instance.syncPending(widget.userId, widget.familyId);
+    await widget.onResolved?.call();
     await _refresh();
   }
 
@@ -90,7 +92,7 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
             padding: const EdgeInsets.only(top: 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
-                '${issue['table']} • ${issue['operation']} • ${issue['status'] == 'error' ? (issue['error'] ?? 'Server rejected this change') : 'Changed elsewhere'}',
+                '${issue['table']} • ${issue['operation']} • ${issue['status'] == 'error' ? 'Sync failed or permission was denied' : 'Changed elsewhere'}',
                 style: const TextStyle(color: Color(0xFF39291D), fontSize: 11),
               ),
               Wrap(spacing: 8, children: [
