@@ -1,52 +1,50 @@
 # Supabase setup
 
-This migration creates the first shared-data foundation for The Family Guild.
+These instructions cover the current Family Guild app and its shared Supabase backend.
 
-## Create the project
+## Create or prepare the project
 
-1. Create a project at [Supabase](https://supabase.com/).
-2. Choose a strong database password and keep it somewhere safe.
-3. In the project dashboard, open **SQL Editor**.
-4. Open `migrations/202701010001_family_guild_foundation.sql` from this repository, copy its full contents and run it in the SQL Editor.
-5. In **Project Settings → API**, copy the Project URL and the publishable/anon key. These are client-side values; never put a service-role key in the app or repository.
+1. Create a Supabase project at [Supabase](https://supabase.com/) and keep its database password secure.
+2. In **Project Settings → API**, copy the Project URL and publishable/anon key.
+3. For a new project, apply **every** SQL file in `migrations/` in filename order. The initial foundation migration alone does not create the complete current schema.
+4. For the existing Family Guild project, do not rerun migrations that are already recorded as applied. Check the migration history before applying anything manually.
 
-## What this migration creates
-
-- Parent accounts can create a family or join one using an invite code.
-- Family-scoped records for child profiles, calendar events, quests, meals, shopping, adventures and checklists.
-- Separate personal and shared Guild gold accounts.
-- A transaction ledger for quest rewards and market purchases.
-- XP totals on each family member.
-- Row-level security so family data is only available to members.
-- Realtime publication for the main shared lists.
-- Database functions for family creation/joining, quest completion and atomic market redemption.
-
-## Important
-
-The migration creates the database, not the finished app integration. The current APK does not yet connect to Supabase, create accounts, or sync records. Those app features are the next development stage.
-
-Do not share the database service-role key. The app will use the project URL and publishable/anon key with authenticated user sessions and database row-level security.
-
+The migrations create the family membership model, child profiles and entries, Chronicle events, quests, XP, personal and Guild gold accounts, the ledger, market rewards and purchases, Kitchen recipes and meal plans, shopping items, Adventures and checklists, Google Calendar sync state, and the related row-level security policies and database functions.
 
 ## Connect the Android app
 
-In the GitHub repository:
+In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
 
-1. Open **Settings → Secrets and variables → Actions**.
-2. Add a repository secret named `SUPABASE_URL` containing the Project URL.
-3. Add a repository secret named `SUPABASE_ANON_KEY` containing the publishable/anon key.
-4. Run the **Build Android APK** workflow, or wait for the PR build. The workflow passes these values into the app at build time.
+- `SUPABASE_URL` — the Supabase Project URL.
+- `SUPABASE_ANON_KEY` — the publishable/anon key.
 
-For a local build, run:
+Never add the service-role key to GitHub build secrets for the Flutter app, source code or APK. The service-role key is used only by trusted server-side Edge Functions and secure Supabase infrastructure.
+
+To build the Android app, open **Actions → Build Android APK → Run workflow** and run it from `main`. Pull requests run validation but do not create APKs. The workflow embeds the two client-side Supabase values at build time.
+
+For a local development run:
 
 ```sh
+flutter pub get
 flutter run --dart-define=SUPABASE_URL=YOUR_PROJECT_URL --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
 ```
 
-The first parent creates an account and creates the family. The second parent creates their own account and joins using the family invite code. To retrieve the code in Supabase SQL Editor, run:
+## Create the family and invite the other parent
 
-```sql
-select name, invite_code from public.families;
-```
+1. The first parent creates an account in the app and chooses **Create family**.
+2. The second parent creates their own account and chooses **I already have an invite code**.
+3. The first parent can copy the invite code from the Guild Hall and share it privately with the second parent.
 
-Treat the invite code like a family join link and only share it with the other parent.
+Treat the invite code like a family join link. Only share it with the intended family member.
+
+## Authentication and data access
+
+- Family records are scoped by family membership and protected by row-level security.
+- Parent-only operations, including managing quests and market rewards, are enforced by database policies/functions as well as the app interface.
+- Privileged reward operations use database functions so balance changes and ledger entries are handled transactionally.
+- Initial sign-in and family setup require an internet connection. The app's offline cache does not bypass Supabase authentication.
+- Do not disable row-level security or expose service-role credentials to make a client-side operation work.
+
+## Google Calendar
+
+Google Calendar requires additional Google Cloud OAuth configuration and Supabase Edge Function secrets. Follow [Google Calendar synchronisation setup](GOOGLE_CALENDAR_SETUP.md). App-closed scheduled sync is optional and requires the separate Cron, pg_net and Vault setup described there; it is not enabled by the Flutter build alone.

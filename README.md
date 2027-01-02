@@ -1,29 +1,46 @@
 # The Family Guild
 
-A shared family organiser with a rustic medieval guild-hall aesthetic.
+A shared family organiser built with Flutter, Supabase and a rustic medieval guild-hall aesthetic.
 
 ## App sections
-- Guild Hall
-- The Chronicle
-- The Kitchen
-- The Heirlooms
-- The Quest Board
-- Bank & Market
-- The Adventures
 
-## Development status
-The Flutter app shell and timber-and-parchment visual design are in place. The app now has Supabase email sign-in/sign-up and first-time family creation/joining screens. The shared-backend database migration is in `supabase/migrations/`.
+- **Guild Hall** — shared dashboard for today's quests, events and meals, upcoming events and adventures, with manual refresh and realtime updates.
+- **The Chronicle** — shared family calendar, appointments, reminders and Google Calendar two-way synchronisation through a dedicated **The Family Guild** calendar.
+- **The Kitchen** — weekly meal planning, saved recipes and ingredients, automatically generated shopping items, and warnings when Chronicle events may affect dinner.
+- **The Heirlooms** — child profiles, dates of birth, clothing and shoe sizes, linked Chronicle events, memories, milestones and personal notes/lists.
+- **The Quest Board** — parent-managed quests, assignments, deadlines, gold and XP rewards, completion and cancellation. Parents can turn Chronicle events into reward quests for each other.
+- **Bank & Market** — personal and shared Guild gold, reward listings, purchases, refunds and transaction history. This is an in-app reward economy, not household budgeting or finance tracking.
+- **The Adventures** — trips and celebrations, dates, locations, estimated costs, booking links, preparation and packing checklists.
 
-The migration defines family membership, child profiles, shared events, quests, XP, separate personal and guild gold accounts, the gold ledger, market rewards and purchases, meal plans, shopping items, adventures and checklists. It also applies row-level security and adds transactional database functions for family setup, quest completion and reward redemption.
+## Shared data and offline behaviour
 
-**The feature sections are still placeholders.** Supabase sign-in and family onboarding are implemented in the app, but the app has not yet been tested against a live Supabase project. Google Calendar sync, notifications and the working feature screens remain future work.
+- Supabase email/password authentication and family creation or invite-code joining.
+- Family-scoped database access protected by row-level security.
+- Encrypted on-device cache and an offline mutation queue for supported ordinary record changes.
+- Queued changes replay automatically while the app is open and connected; the app also offers manual sync and conflict review.
+- First sign-in and family setup require an internet connection.
+- Transactional actions such as completing quests and redeeming/refunding rewards require an internet connection.
+- Google Calendar sync runs approximately every five minutes while the authenticated app is running, with a manual **Sync Calendar Now** action. Android may suspend app timers, so this is not guaranteed background sync.
+- Google Calendar sync while the app is completely closed requires separate Supabase Cron, pg_net and Vault configuration. It is not enabled just by building the app.
+- Android event reminders use local notifications. Notification permission can be enabled from Google Calendar settings.
+- Android checks for new releases automatically and has a manual **Check for app updates** action.
 
-## Set up the shared database
-Follow [Supabase setup instructions](supabase/SETUP.md). Do not put a service-role key in the app or repository.
+See [Google Calendar setup and limitations](supabase/GOOGLE_CALENDAR_SETUP.md) for OAuth, secrets, calendar sharing and optional app-closed sync.
 
+## Supabase setup
+
+See [Supabase setup instructions](supabase/SETUP.md). Apply all migrations in `supabase/migrations/` in filename order to a new project. Do not put a service-role key in the app or repository.
+
+The Android build uses these GitHub Actions repository secrets:
+
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+
+The publishable/anon key is intended for client use with authenticated sessions and RLS. Never expose the service-role key.
 
 ## Password recovery email template
-The Android app uses an in-app recovery-code flow so users do not have to follow a web link that opens on the phone's browser. In the Supabase dashboard, open **Authentication → Email Templates → Reset Password** and set the message body to include the one-time token itself:
+
+The Android app uses an in-app recovery-code flow. In Supabase, open **Authentication → Email Templates → Reset Password** and include the one-time token:
 
 ```html
 <h2>Reset your Family Guild password</h2>
@@ -32,25 +49,25 @@ The Android app uses an in-app recovery-code flow so users do not have to follow
 <p>If you did not request this, you can ignore this email.</p>
 ```
 
-Keep the Supabase recovery email subject as **Reset your password** or similar. The app asks for this code and your new password, then updates the account directly.
+Keep the email subject as **Reset your password** or similar.
 
-## Planned infrastructure
-- Supabase authentication and shared family database
-- Google Calendar two-way sync, with personal calendars used for busy-only availability
-- App notifications and Google Calendar reminders
-- Offline-first changes with later synchronisation
-- Android APK builds through GitHub Actions
+## Validation and Android builds
 
-## Build locally
-Install Flutter stable, then run:
+The GitHub Actions workflow validates the Google Calendar Edge Functions and runs Flutter analysis on pull requests. It does not build an APK for pull requests.
+
+To build a release APK, run **Build Android APK** manually from the repository's Actions tab on the `main` branch. The workflow uses the configured signing and Supabase secrets, then publishes the APK as a GitHub release asset.
+
+For a local development run:
+
 ```sh
 flutter pub get
-flutter run
+flutter run --dart-define=SUPABASE_URL=YOUR_PROJECT_URL --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
 ```
 
-Build an Android APK:
+A local release APK can be built with:
+
 ```sh
-flutter build apk --release
+flutter build apk --release --dart-define=SUPABASE_URL=YOUR_PROJECT_URL --dart-define=SUPABASE_ANON_KEY=YOUR_PUBLISHABLE_KEY
 ```
 
-The APK is generated at `build/app/outputs/flutter-apk/app-release.apk`.
+Automated checks currently cover Flutter static analysis and the Google Calendar Edge Function checks/tests. They do not replace a full manual test on supported Android devices.
