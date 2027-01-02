@@ -63,6 +63,7 @@ jobs:
           content = manifest.read_text()
           permissions = [
               '    <uses-permission android:name="android.permission.INTERNET"/>',
+              '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>',
               '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>',
               '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>',
           ]
@@ -187,6 +188,7 @@ jobs:
       - name: Build release APK
         run: >-
           flutter build apk --release
+          --build-number ${{ github.run_number }}
           --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
           --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
       - name: Upload APK
