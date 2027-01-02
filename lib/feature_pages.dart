@@ -19,6 +19,7 @@ class _SectionPageState extends State<SectionPage> {
   bool loading = true;
   String? error;
   List<Map<String, dynamic>> rows = [];
+  List<Map<String, dynamic>> chronicleEvents = [];
   RealtimeChannel? channel;
 
   String get name => widget.section.title;
@@ -54,6 +55,7 @@ class _SectionPageState extends State<SectionPage> {
       store.startAutomaticSync(user.id, id);
       await store.syncPending(user.id, id);
       List<Map<String, dynamic>> data = [];
+      List<Map<String, dynamic>> calendarEvents = [];
       if (table.isNotEmpty) {
         try {
           final query = client.from(table).select().eq('family_id', id);
@@ -68,8 +70,19 @@ class _SectionPageState extends State<SectionPage> {
           if (data.isEmpty && await store.lastSavedAt(user.id, id, table) == null) rethrow;
         }
       }
+      if (kitchen) {
+        try {
+          final result = await client.from('family_events').select().eq('family_id', id).order('starts_at');
+          calendarEvents = await store.overlayPending(user.id, id, 'family_events',
+              List<Map<String, dynamic>>.from(result));
+          await store.saveRows(user.id, id, 'family_events', calendarEvents);
+        } catch (e) {
+          if (!store.isNetworkFailure(e)) rethrow;
+          calendarEvents = await store.readRows(user.id, id, 'family_events') ?? [];
+        }
+      }
       if (!mounted) return;
-      setState(() { familyId = id; rows = data; loading = false; error = null; });
+      setState(() { familyId = id; rows = data; chronicleEvents = calendarEvents; loading = false; error = null; });
       subscribe(id);
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); loading = false; });
@@ -85,7 +98,8 @@ class _SectionPageState extends State<SectionPage> {
     } else if (kitchen) {
       next = next
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'meal_plans', callback: (_) { if (mounted) load(); })
-        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'shopping_items', callback: (_) { if (mounted) setState(() {}); });
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'shopping_items', callback: (_) { if (mounted) setState(() {}); })
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'family_events', callback: (_) { if (mounted) load(); });
     } else if (adventures) {
       next = next
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); })
@@ -155,7 +169,7 @@ class _SectionPageState extends State<SectionPage> {
                 )
               : TextField(
                   controller: controllers[f],
-                  maxLines: f == 'Notes' ? 3 : 1,
+                  maxLines: (f == 'Notes' || f == 'Instructions' || f.startsWith('Ingredients')) ? 5 : 1,
                   decoration: InputDecoration(labelText: f),
                 ),
           ),
@@ -288,6 +302,310 @@ class _SectionPageState extends State<SectionPage> {
     } catch (e) { message('Could not save meal: $e'); }
   }
 
+
+  DateTime weekStart = DateTime.now().subtract(Duration(days: DateTime.now().weekday - 1));
+
+  String _dateKey(DateTime date) => DateTime(date.year, date.month, date.day).toIso8601String().substring(0, 10);
+
+  List<Map<String, dynamic>> _busyEveningEvents(DateTime day) {
+    final dinnerStart = DateTime(day.year, day.month, day.day, 17);
+    final dinnerEnd = DateTime(day.year, day.month, day.day, 21);
+    return chronicleEvents.where((event) {
+      final rawStart = event['starts_at']?.toString();
+      if (rawStart == null) return false;
+      final start = DateTime.tryParse(rawStart)?.toLocal();
+      if (start == null) return false;
+      if (event['all_day'] == true) {
+        final rawEnd = event['ends_at']?.toString();
+        final end = rawEnd == null ? start : DateTime.tryParse(rawEnd)?.toLocal() ?? start;
+        final dayStart = DateTime(day.year, day.month, day.day);
+        final dayEnd = dayStart.add(const Duration(days: 1));
+        return start.isBefore(dayEnd) && !end.isBefore(dayStart);
+      }
+      final rawEnd = event['ends_at']?.toString();
+      final end = rawEnd == null ? start : DateTime.tryParse(rawEnd)?.toLocal() ?? start;
+      return start.isBefore(dinnerEnd) && end.isAfter(dinnerStart);
+    }).toList()..sort((a, b) =>
+      (DateTime.tryParse(a['starts_at'].toString()) ?? DateTime(1900)).compareTo(
+        DateTime.tryParse(b['starts_at'].toString()) ?? DateTime(1900)));
+  }
+
+  Future<void> planDinner(DateTime initialDate, [Map<String, dynamic>? row]) async {
+    final recipes = await loadCachedChildTable('recipes', 'family_id', familyId!, 'name');
+    if (recipes.isEmpty) {
+      message('Add a saved recipe first, or use the quick meal option.');
+      return;
+    }
+    String? selectedRecipeId = row?['recipe_id']?.toString();
+    if (selectedRecipeId != null && !recipes.any((r) => r['id'].toString() == selectedRecipeId)) {
+      selectedRecipeId = null;
+    }
+    DateTime selectedDate = DateTime.tryParse(row?['meal_date']?.toString() ?? '') ?? initialDate;
+    final notes = TextEditingController(text: row?['notes']?.toString() ?? '');
+    final result = await showDialog<bool>(context: context, builder: (d) => StatefulBuilder(
+      builder: (d, refresh) => AlertDialog(
+        backgroundColor: paper,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero, side: BorderSide(color: brass, width: 2)),
+        title: Text(row == null ? 'Plan dinner' : 'Edit dinner', style: const TextStyle(color: ink, fontWeight: FontWeight.bold)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextButton.icon(
+            onPressed: () async {
+              final picked = await _chooseFormDate(selectedDate);
+              if (picked != null) refresh(() => selectedDate = DateTime(picked.year, picked.month, picked.day));
+            },
+            icon: const Icon(Icons.calendar_month, color: forest),
+            label: Text(_displayDate(selectedDate), style: const TextStyle(color: ink)),
+          ),
+          DropdownButtonFormField<String>(
+            value: selectedRecipeId,
+            decoration: const InputDecoration(labelText: 'Recipe'),
+            items: [
+              for (final recipe in recipes)
+                DropdownMenuItem(value: recipe['id'].toString(), child: Text(recipe['name'].toString(), overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (value) => refresh(() => selectedRecipeId = value),
+          ),
+          const SizedBox(height: 8),
+          TextField(controller: notes, maxLines: 3, decoration: const InputDecoration(labelText: 'Notes')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('CANCEL')),
+          ElevatedButton(style: guildButtonStyle, onPressed: selectedRecipeId == null ? null : () => Navigator.pop(d, true), child: const Text('SAVE DINNER')),
+        ],
+      ),
+    ));
+    final notesText = notes.text.trim();
+    notes.dispose();
+    if (result != true || selectedRecipeId == null) return;
+    try {
+      final recipe = recipes.firstWhere((r) => r['id'].toString() == selectedRecipeId);
+      final mealId = row?['id']?.toString() ?? OfflineStore.instance.newId();
+      if (rows.any((r) => r['id']?.toString() != mealId && r['meal_date']?.toString() == _dateKey(selectedDate))) {
+        throw Exception('There is already a dinner planned for that day. Move or remove it first.');
+      }
+      final mealData = <String, dynamic>{
+        'id': mealId, 'family_id': familyId, 'meal_date': _dateKey(selectedDate),
+        'meal_name': recipe['name'], 'recipe_id': selectedRecipeId,
+        'notes': notesText, 'created_by': client.auth.currentUser!.id,
+      };
+      if (row == null) {
+        await mutateOfflineAware('meal_plans', 'insert', data: mealData);
+      } else {
+        mealData.remove('created_by');
+        await mutateOfflineAware('meal_plans', 'update', data: mealData, base: row);
+      }
+      await refreshGeneratedShopping(mealId, selectedRecipeId!);
+      await load();
+    } catch (e) {
+      message('Could not save dinner: $e');
+    }
+  }
+
+  Future<void> refreshGeneratedShopping(String mealId, String recipeId) async {
+    final user = client.auth.currentUser!;
+    final existing = await loadCachedChildTable('shopping_items', 'family_id', familyId!, 'created_at');
+    for (final item in existing.where((i) => i['meal_plan_id']?.toString() == mealId &&
+        i['is_auto_generated'] == true && i['checked'] != true)) {
+      await mutateOfflineAware('shopping_items', 'delete', base: item);
+    }
+    final ingredients = await loadCachedChildTable('recipe_ingredients', 'recipe_id', recipeId, 'sort_order');
+    final checkedNames = existing.where((i) => i['meal_plan_id']?.toString() == mealId &&
+        i['is_auto_generated'] == true && i['checked'] == true)
+      .map((i) => i['name'].toString().trim().toLowerCase()).toSet();
+    final grouped = <String, Map<String, dynamic>>{};
+    for (final ingredient in ingredients) {
+      final name = ingredient['ingredient_name'].toString().trim();
+      final unit = (ingredient['unit'] ?? '').toString().trim();
+      final key = '${name.toLowerCase()}|${unit.toLowerCase()}';
+      final quantity = (ingredient['quantity'] ?? '').toString().trim();
+      if (!grouped.containsKey(key)) {
+        grouped[key] = {
+          'name': name, 'unit': unit, 'quantity': quantity,
+          'category': ingredient['category'] ?? 'Other',
+          'source_recipe_ingredient_id': ingredient['id'],
+        };
+      } else if (quantity.isNotEmpty) {
+        final previous = (grouped[key]!['quantity'] ?? '').toString();
+        grouped[key]!['quantity'] = previous.isEmpty ? quantity : '$previous + $quantity';
+      }
+    }
+    for (final item in grouped.values) {
+      if (checkedNames.contains(item['name'].toString().trim().toLowerCase())) continue;
+      final unit = item['unit'].toString();
+      final quantity = item['quantity'].toString();
+      await mutateOfflineAware('shopping_items', 'insert', data: {
+        'family_id': familyId, 'meal_plan_id': mealId, 'name': item['name'],
+        'quantity': [quantity, unit].where((v) => v.isNotEmpty).join(' '),
+        'category': item['category'], 'checked': false, 'is_auto_generated': true,
+        'source_recipe_ingredient_id': item['source_recipe_ingredient_id'],
+        'created_by': user.id,
+      });
+    }
+  }
+
+  Future<void> removeMeal(Map<String, dynamic> meal) async {
+    if (!await confirmDelete(meal['meal_name'].toString())) return;
+    try {
+      final items = await loadCachedChildTable('shopping_items', 'family_id', familyId!, 'created_at');
+      for (final item in items.where((i) => i['meal_plan_id']?.toString() == meal['id'].toString() &&
+          i['is_auto_generated'] == true && i['checked'] != true)) {
+        await mutateOfflineAware('shopping_items', 'delete', base: item);
+      }
+      await mutateOfflineAware('meal_plans', 'delete', base: meal);
+      await load();
+    } catch (e) {
+      message('Could not remove dinner: $e');
+    }
+  }
+
+  Widget weeklyPlannerView() {
+    final days = List.generate(7, (i) => weekStart.add(Duration(days: i)));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        IconButton(onPressed: () => setState(() => weekStart = weekStart.subtract(const Duration(days: 7))), icon: const Icon(Icons.chevron_left, color: paper)),
+        Expanded(child: Text('${_displayDate(days.first)} – ${_displayDate(days.last)}', textAlign: TextAlign.center, style: const TextStyle(color: paper, fontWeight: FontWeight.bold))),
+        IconButton(onPressed: () => setState(() => weekStart = weekStart.add(const Duration(days: 7))), icon: const Icon(Icons.chevron_right, color: paper)),
+        IconButton(onPressed: () => setState(() => weekStart = DateTime.now().subtract(Duration(days: DateTime.now().weekday - 1))), icon: const Icon(Icons.today, color: paper)),
+      ]),
+      for (final day in days) ...[
+        Padding(padding: const EdgeInsets.only(top: 7, bottom: 4), child: Text(
+          ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][day.weekday - 1].toUpperCase() + ' • ${_displayDate(day)}',
+          style: const TextStyle(color: paper, fontWeight: FontWeight.bold),
+        )),
+        ...rows.where((r) => r['meal_date']?.toString() == _dateKey(day)).expand((meal) {
+          final clashes = _busyEveningEvents(day);
+          return <Widget>[
+            card(meal['meal_name'].toString(), meal['recipe_id'] == null ? 'Quick meal' : 'Saved recipe',
+              meal['notes']?.toString() ?? '', () => planDinner(day, meal), () => removeMeal(meal)),
+            if (clashes.isNotEmpty)
+              ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('BUSY EVENING', style: TextStyle(color: timber, fontWeight: FontWeight.bold)),
+                for (final event in clashes)
+                  Padding(padding: const EdgeInsets.only(top: 3), child: Text(
+                    '• ${event['title'] ?? 'Family event'}${event['all_day'] == true ? ' (all day)' : ''}',
+                    style: const TextStyle(color: ink))),
+                Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                  onPressed: () => planDinner(day, meal),
+                  icon: const Icon(Icons.swap_horiz, color: forest),
+                  label: const Text('REVIEW / MOVE DINNER', style: TextStyle(color: forest)))),
+              ])),
+          ];
+        }),
+        if (!rows.any((r) => r['meal_date']?.toString() == _dateKey(day)))
+          ParchmentPanel(child: Row(children: [
+            const Expanded(child: Text('Dinner not planned', style: TextStyle(color: ink))),
+            TextButton.icon(onPressed: () => planDinner(day), icon: const Icon(Icons.add, color: forest), label: const Text('PLAN', style: TextStyle(color: forest))),
+          ])),
+      ],
+    ]);
+  }
+
+  Future<void> saveRecipe([Map<String, dynamic>? row]) async {
+    final existingIngredients = row == null ? <Map<String, dynamic>>[] :
+      await loadCachedChildTable('recipe_ingredients', 'recipe_id', row['id'].toString(), 'sort_order');
+    final ingredientText = existingIngredients.map((i) =>
+      [i['ingredient_name'], i['quantity'], i['unit'], i['category']]
+        .map((v) => (v ?? '').toString()).join(' | ')).join('\n');
+    const fields = ['Recipe name', 'Instructions', 'Prep minutes', 'Cook minutes', 'Servings', 'Ingredients (one per line: name | quantity | unit | category)'];
+    final v = await form(row == null ? 'Add saved recipe' : 'Edit saved recipe', fields, {
+      fields[0]: row?['name']?.toString() ?? '',
+      fields[1]: row?['instructions']?.toString() ?? '',
+      fields[2]: row?['prep_minutes']?.toString() ?? '',
+      fields[3]: row?['cook_minutes']?.toString() ?? '',
+      fields[4]: row?['servings']?.toString() ?? '',
+      fields[5]: ingredientText,
+    });
+    if (v == null) return;
+    try {
+      int? optionalInt(String value) => value.trim().isEmpty ? null : int.parse(value.trim());
+      final recipeData = <String, dynamic>{
+        'family_id': familyId, 'name': v[fields[0]], 'instructions': v[fields[1]],
+        'prep_minutes': optionalInt(v[fields[2]]!), 'cook_minutes': optionalInt(v[fields[3]]!),
+        'servings': optionalInt(v[fields[4]]!), 'created_by': client.auth.currentUser!.id,
+      };
+      String recipeId;
+      if (row == null) {
+        recipeId = OfflineStore.instance.newId();
+        recipeData['id'] = recipeId;
+        await mutateOfflineAware('recipes', 'insert', data: recipeData);
+      } else {
+        recipeId = row['id'].toString();
+        recipeData.remove('created_by');
+        await mutateOfflineAware('recipes', 'update', data: recipeData, base: row);
+      }
+      // Ingredient replacement is queued row-by-row when offline. Existing ingredients
+      // are deleted only after the recipe save succeeds, and their IDs remain stable in the queue.
+      for (final ingredient in existingIngredients) {
+        await mutateOfflineAware('recipe_ingredients', 'delete', base: ingredient);
+      }
+      var order = 0;
+      for (final line in v[fields[5]]!.split('\n').where((line) => line.trim().isNotEmpty)) {
+        final parts = line.split('|').map((part) => part.trim()).toList();
+        await mutateOfflineAware('recipe_ingredients', 'insert', data: {
+          'family_id': familyId, 'recipe_id': recipeId,
+          'ingredient_name': parts[0], 'quantity': parts.length > 1 ? parts[1] : '',
+          'unit': parts.length > 2 ? parts[2] : '',
+          'category': parts.length > 3 && parts[3].isNotEmpty ? parts[3] : 'Other',
+          'sort_order': order++,
+        });
+      }
+      for (final meal in rows.where((meal) => meal['recipe_id']?.toString() == recipeId)) {
+        if (meal['meal_name']?.toString() != v[fields[0]]) {
+          await mutateOfflineAware('meal_plans', 'update',
+            data: {'meal_name': v[fields[0]]}, base: meal);
+        }
+        await refreshGeneratedShopping(meal['id'].toString(), recipeId);
+      }
+      await load();
+    } catch (e) { message('Could not save recipe: $e'); }
+  }
+
+  Future<void> removeRecipe(Map<String, dynamic> recipe) async {
+    if (!await confirmDelete(recipe['name'].toString())) return;
+    try {
+      final linkedMeals = rows.where((meal) => meal['recipe_id']?.toString() == recipe['id'].toString()).toList();
+      final items = await loadCachedChildTable('shopping_items', 'family_id', familyId!, 'created_at');
+      final mealIds = linkedMeals.map((m) => m['id'].toString()).toSet();
+      for (final item in items.where((i) => mealIds.contains(i['meal_plan_id']?.toString()) &&
+          i['is_auto_generated'] == true && i['checked'] != true)) {
+        await mutateOfflineAware('shopping_items', 'delete', base: item);
+      }
+      await mutateOfflineAware('recipes', 'delete', base: recipe);
+      await load();
+    } catch (e) { message('Could not delete recipe: $e'); }
+  }
+
+  Widget recipesView() => FutureBuilder<List<Map<String, dynamic>>>(
+    future: loadCachedChildTable('recipes', 'family_id', familyId ?? '', 'name'),
+    builder: (context, snap) {
+      final recipes = snap.data ?? [];
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('SAVED RECIPES', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+        for (final recipe in recipes)
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: loadCachedChildTable('recipe_ingredients', 'recipe_id', recipe['id'].toString(), 'sort_order'),
+            builder: (context, ingredientsSnap) {
+              final ingredients = ingredientsSnap.data ?? [];
+              final timing = [
+                if (recipe['prep_minutes'] != null) 'Prep ${recipe['prep_minutes']}m',
+                if (recipe['cook_minutes'] != null) 'Cook ${recipe['cook_minutes']}m',
+                if (recipe['servings'] != null) 'Serves ${recipe['servings']}',
+              ].join(' • ');
+              return card(recipe['name'].toString(), timing,
+                [
+                  if (recipe['instructions']?.toString().isNotEmpty == true) recipe['instructions'].toString(),
+                  if (ingredients.isNotEmpty) 'Ingredients: ' + ingredients.map((i) =>
+                    [i['ingredient_name'], i['quantity'], i['unit']].where((v) => v != null && v.toString().isNotEmpty).join(' ')).join(', '),
+                ].join('\n'),
+                () => saveRecipe(recipe),
+                () => removeRecipe(recipe));
+            }),
+        if (snap.hasError) ParchmentPanel(child: Text('Could not load recipes: ${snap.error}', style: const TextStyle(color: ink))),
+        if (recipes.isEmpty && !snap.hasError) const ParchmentPanel(child: Text('No saved recipes yet. Add family favourites here.', style: TextStyle(color: ink))),
+        TextButton.icon(onPressed: saveRecipe, icon: const Icon(Icons.add, color: forest), label: const Text('ADD RECIPE', style: TextStyle(color: forest))),
+      ]);
+    });
+
   Future<void> saveChild([Map<String, dynamic>? row]) async {
     const fields = ['Name', 'Date of birth', 'Notes'];
     final initial = {'Name': row?['name']?.toString() ?? '', 'Date of birth': row?['date_of_birth']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
@@ -361,9 +679,10 @@ class _SectionPageState extends State<SectionPage> {
   ]);
 
   Widget kitchenView() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    const Text('MEAL PLAN', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
-    for (final r in rows) card(r['meal_name'].toString(), r['meal_date'].toString(), r['notes']?.toString() ?? '', () => saveMeal(r), () => remove('meal_plans', r, r['meal_name'].toString())),
-    if (rows.isEmpty) const ParchmentPanel(child: Text('No meals planned yet.', style: TextStyle(color: ink))),
+    recipesView(),
+    const SizedBox(height: 12),
+    const Text('WEEKLY DINNER PLAN', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+    weeklyPlannerView(),
     const SizedBox(height: 12),
     const Text('SHOPPING LIST', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
     FutureBuilder<List<Map<String, dynamic>>>(future: loadCachedChildTable('shopping_items', 'family_id', familyId ?? '', 'created_at'), builder: (context, snap) {
