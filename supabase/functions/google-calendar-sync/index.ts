@@ -450,7 +450,7 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
   if (stateError) throw stateError;
   if (!state?.calendar_id) throw new Error("The shared Google Calendar has not been created yet.");
   const { data: connections, error: connectionError } = await admin.from("google_calendar_connections")
-    .select("user_id, refresh_token_ciphertext, refresh_token_iv")
+    .select("user_id, google_email, refresh_token_ciphertext, refresh_token_iv")
     .eq("family_id", familyId);
   if (connectionError) throw connectionError;
   const ownerConnection = (connections ?? []).find((connection: any) =>
