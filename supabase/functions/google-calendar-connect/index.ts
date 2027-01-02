@@ -76,7 +76,11 @@ Deno.serve(async (req: Request) => {
         .select("google_email, connected_at, calendar_id")
         .eq("family_id", familyId).eq("user_id", user.id).maybeSingle();
       if (error) throw error;
-      return json({ connected: !!data, connection: data ?? null });
+      const { data: calendar, error: calendarError } = await admin.from("family_google_calendar_state")
+        .select("calendar_id, calendar_name, last_synced_at")
+        .eq("family_id", familyId).maybeSingle();
+      if (calendarError) throw calendarError;
+      return json({ connected: !!data, connection: data ?? null, calendar: calendar ?? null });
     }
 
     const { data: existing, error: existingError } = await admin.from("google_calendar_connections")
