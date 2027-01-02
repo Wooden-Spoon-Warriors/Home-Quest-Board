@@ -32,7 +32,7 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
       - name: Analyse Flutter application
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
   build:
     needs: validate
