@@ -105,7 +105,9 @@ class _SectionPageState extends State<SectionPage> {
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); })
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventure_checklist_items', callback: (_) { if (mounted) setState(() {}); });
     } else if (heirlooms) {
-      next = next.onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'child_profiles', callback: (_) { if (mounted) load(); });
+      next = next
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'child_profiles', callback: (_) { if (mounted) load(); })
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'child_profile_entries', callback: (_) { if (mounted) setState(() {}); });
     }
     channel = next.subscribe();
   }
@@ -607,13 +609,26 @@ class _SectionPageState extends State<SectionPage> {
     });
 
   Future<void> saveChild([Map<String, dynamic>? row]) async {
-    const fields = ['Name', 'Date of birth', 'Notes'];
-    final initial = {'Name': row?['name']?.toString() ?? '', 'Date of birth': row?['date_of_birth']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
+    const fields = ['Name', 'Date of birth', 'Clothing size', 'Shoe size', 'Notes'];
+    final initial = {
+      'Name': row?['name']?.toString() ?? '',
+      'Date of birth': row?['date_of_birth']?.toString() ?? '',
+      'Clothing size': row?['clothing_size']?.toString() ?? '',
+      'Shoe size': row?['shoe_size']?.toString() ?? '',
+      'Notes': row?['notes']?.toString() ?? '',
+    };
     final v = await form(row == null ? 'Add child profile' : 'Edit child profile', fields, initial);
     if (v == null) return;
     try {
       final dob = v['Date of birth']!;
-      final data = {'family_id': familyId, 'name': v['Name'], 'date_of_birth': dob.isEmpty ? null : DateTime.parse(dob).toIso8601String().substring(0, 10), 'notes': v['Notes']};
+      final data = {
+        'family_id': familyId,
+        'name': v['Name'],
+        'date_of_birth': dob.isEmpty ? null : DateTime.parse(dob).toIso8601String().substring(0, 10),
+        'clothing_size': v['Clothing size'],
+        'shoe_size': v['Shoe size'],
+        'notes': v['Notes'],
+      };
       if (row == null) await mutateOfflineAware('child_profiles', 'insert', data: data);
       else await mutateOfflineAware('child_profiles', 'update', data: data, base: row);
       await load();
@@ -700,9 +715,79 @@ class _SectionPageState extends State<SectionPage> {
     }),
   ]);
 
-  Widget heirloomsView() => Column(children: [
-    for (final r in rows) card(r['name'].toString(), r['date_of_birth'] == null ? 'Date of birth not added' : 'Born ' + r['date_of_birth'].toString(), r['notes']?.toString() ?? '', () => saveChild(r), () => remove('child_profiles', r, r['name'].toString())),
-    if (rows.isEmpty) const ParchmentPanel(child: Text('Add Imogen and Thomas to start their family profiles.', style: TextStyle(color: ink))),
+  Future<void> saveChildEntry(Map<String, dynamic> child, [Map<String, dynamic>? row]) async {
+    const fields = ['Type (memory, milestone, shopping, note)', 'Title', 'Date', 'Details'];
+    final initial = {
+      'Type (memory, milestone, shopping, note)': row?['entry_type']?.toString() ?? 'memory',
+      'Title': row?['title']?.toString() ?? '',
+      'Date': row?['entry_date']?.toString() ?? '',
+      'Details': row?['details']?.toString() ?? '',
+    };
+    final v = await form(row == null ? 'Add profile entry' : 'Edit profile entry', fields, initial);
+    if (v == null) return;
+    try {
+      final type = v[fields.first]!.toLowerCase().trim();
+      const allowed = ['memory', 'milestone', 'shopping', 'note'];
+      final entryType = allowed.contains(type) ? type : 'note';
+      final date = v['Date']!;
+      final data = {
+        'family_id': familyId,
+        'child_profile_id': child['id'],
+        'entry_type': entryType,
+        'title': v['Title'],
+        'entry_date': date.isEmpty ? null : date,
+        'details': v['Details'],
+      };
+      if (row == null) {
+        await mutateOfflineAware('child_profile_entries', 'insert', data: data);
+      } else {
+        await mutateOfflineAware('child_profile_entries', 'update', data: data, base: row);
+      }
+      await load();
+    } catch (e) { message('Could not save profile entry: $e'); }
+  }
+
+  Widget heirloomsView() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    for (final r in rows) ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      card(
+        r['name'].toString(),
+        [
+          r['date_of_birth'] == null ? 'Date of birth not added' : 'Born ' + r['date_of_birth'].toString(),
+          if ((r['clothing_size']?.toString() ?? '').isNotEmpty) 'Clothing: ' + r['clothing_size'].toString(),
+          if ((r['shoe_size']?.toString() ?? '').isNotEmpty) 'Shoes: ' + r['shoe_size'].toString(),
+        ].join(' • '),
+        r['notes']?.toString() ?? '',
+        () => saveChild(r),
+        () => remove('child_profiles', r, r['name'].toString()),
+      ),
+      FutureBuilder<List<Map<String, dynamic>>>(
+        future: loadCachedChildTable('child_profile_entries', 'child_profile_id', r['id'].toString(), 'created_at'),
+        builder: (context, snap) {
+          final entries = snap.data ?? [];
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final entry in entries) card(
+              entry['title'].toString(),
+              [
+                entry['entry_type'].toString().toUpperCase(),
+                if (entry['entry_date'] != null) entry['entry_date'].toString(),
+              ].join(' • '),
+              entry['details']?.toString() ?? '',
+              () => saveChildEntry(r, entry),
+              () => remove('child_profile_entries', entry, entry['title'].toString()),
+            ),
+            if (snap.hasError) Text('Could not load profile entries: ${snap.error}', style: const TextStyle(color: ink)),
+            if (entries.isEmpty && !snap.hasError)
+              const Text('No memories, milestones or personal lists yet.', style: TextStyle(color: ink)),
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+              onPressed: () => saveChildEntry(r),
+              icon: const Icon(Icons.add, color: forest),
+              label: const Text('ADD MEMORY, MILESTONE OR ITEM', style: TextStyle(color: forest)),
+            )),
+          ]);
+        },
+      ),
+    ])),
+    if (rows.isEmpty) const ParchmentPanel(child: Text('Add a profile to begin.', style: TextStyle(color: ink))),
   ]);
 
   Widget adventuresView() => Column(children: [
