@@ -35,9 +35,12 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
       if (!mounted) return;
       final connection = data['connection'] is Map
           ? Map<String, dynamic>.from(data['connection'] as Map) : <String, dynamic>{};
+      final calendar = data['calendar'] is Map
+          ? Map<String, dynamic>.from(data['calendar'] as Map) : <String, dynamic>{};
       setState(() {
         _connected = data['connected'] == true;
         _email = connection['google_email']?.toString();
+        _calendarId = calendar['calendar_id']?.toString();
         _loading = false;
       });
     } catch (e) {
