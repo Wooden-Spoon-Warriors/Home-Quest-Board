@@ -155,8 +155,8 @@ jobs:
           echo "Android application identifiers:"
           grep -E '^[[:space:]]*(namespace|applicationId)[[:space:]]*=' android/app/build.gradle.kts || true
           if [ -f android/app/family-guild-release.jks ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "Release certificate SHA-1 (safe to use as an OAuth Android certificate fingerprint):"
-            keytool -list -v -keystore android/app/family-guild-release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" | awk '/SHA1:/{print $2; found=1} END {if (!found) exit 1}'
+            echo "Release certificate SHA-1 (copy this into the Google Android OAuth client):"
+            keytool -exportcert -keystore android/app/family-guild-release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" | openssl dgst -sha1 -r | awk '{print toupper($1)}' | sed 's/../&:/g; s/:$//'
           else
             echo "Release signing key is not available in this build; no stable SHA-1 can be reported."
           fi
