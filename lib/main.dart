@@ -53,8 +53,7 @@ class FamilyGuildApp extends StatelessWidget {
         labelStyle: TextStyle(color: ink),
       ),
     ),
-    builder: (context, child) => AppUpdateChecker(child: child ?? const SizedBox.shrink()),
-    home: supabaseUrl.isEmpty || supabaseAnonKey.isEmpty ? const ConfigurationPage() : const AuthGate(),
+    home: AppUpdateChecker(child: supabaseUrl.isEmpty || supabaseAnonKey.isEmpty ? const ConfigurationPage() : const AuthGate()),
   );
 }
 
