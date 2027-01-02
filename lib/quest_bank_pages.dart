@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'offline_store.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, parchment, ink, brass, forest, guildButtonStyle;
 
 class QuestBankPage extends StatefulWidget {
@@ -30,20 +31,43 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
       final user=client.auth.currentUser;
       if(user==null)throw Exception('You are signed out.');
       currentUser=user.id;
-      final m=await client.from('family_members').select('family_id,role').eq('user_id',user.id).single();
-      final id=m['family_id'].toString();
-      final r=await Future.wait([
-        client.from('family_members').select().eq('family_id',id).order('created_at'),
-        client.from('quests').select().eq('family_id',id).order('created_at',ascending:false),
-        client.from('gold_accounts').select().eq('family_id',id),
-        client.from('market_rewards').select().eq('family_id',id).order('created_at',ascending:false),
-        client.from('gold_ledger').select().eq('family_id',id).order('created_at',ascending:false).limit(100),
-        client.from('market_purchases').select().eq('family_id',id).order('purchased_at',ascending:false).limit(100),
-      ]);
+      final store=OfflineStore.instance;
+      String? id;
+      String role='parent';
+      try{
+        final m=await client.from('family_members').select('family_id,role').eq('user_id',user.id).single();
+        id=m['family_id'].toString();role=m['role'].toString();
+        await store.saveFamilyId(user.id,id);
+      }catch(_){
+        id=await store.readFamilyId(user.id);
+        if(id==null)rethrow;
+      }
+      List<List<Map<String,dynamic>>> data;
+      try{
+        final r=await Future.wait([
+          client.from('family_members').select().eq('family_id',id).order('created_at'),
+          client.from('quests').select().eq('family_id',id).order('created_at',ascending:false),
+          client.from('gold_accounts').select().eq('family_id',id),
+          client.from('market_rewards').select().eq('family_id',id).order('created_at',ascending:false),
+          client.from('gold_ledger').select().eq('family_id',id).order('created_at',ascending:false).limit(100),
+          client.from('market_purchases').select().eq('family_id',id).order('purchased_at',ascending:false).limit(100),
+        ]);
+        data=r.map((rows)=>maps(rows)).toList();
+        const tables=['family_members','quests','gold_accounts','market_rewards','gold_ledger','market_purchases'];
+        for(var i=0;i<tables.length;i++){await store.saveRows(user.id,id,tables[i],data[i]);}
+      }catch(_){
+        const tables=['family_members','quests','gold_accounts','market_rewards','gold_ledger','market_purchases'];
+        data=[];
+        for(final table in tables){
+          final cached=await store.readRows(user.id,id,table);
+          if(cached==null && await store.lastSavedAt(user.id,id,table)==null)rethrow;
+          data.add(cached??[]);
+        }
+      }
       if(!mounted)return;
       setState((){
-        familyId=id;isParent=m['role']=='parent';members=maps(r[0]);quests=maps(r[1]);
-        accounts=maps(r[2]);rewards=maps(r[3]);ledger=maps(r[4]);purchases=maps(r[5]);
+        familyId=id;isParent=role=='parent';members=data[0];quests=data[1];
+        accounts=data[2];rewards=data[3];ledger=data[4];purchases=data[5];
         loading=false;loadError=null;
       });
       subscribe(id);
