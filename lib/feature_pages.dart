@@ -337,15 +337,19 @@ class _SectionPageState extends State<SectionPage> {
         ],
       ),
     ));
+    final notesText = notes.text.trim();
     notes.dispose();
     if (result != true || selectedRecipeId == null) return;
     try {
       final recipe = recipes.firstWhere((r) => r['id'].toString() == selectedRecipeId);
       final mealId = row?['id']?.toString() ?? OfflineStore.instance.newId();
+      if (rows.any((r) => r['id']?.toString() != mealId && r['meal_date']?.toString() == _dateKey(selectedDate))) {
+        throw Exception('There is already a dinner planned for that day. Move or remove it first.');
+      }
       final mealData = <String, dynamic>{
         'id': mealId, 'family_id': familyId, 'meal_date': _dateKey(selectedDate),
         'meal_name': recipe['name'], 'recipe_id': selectedRecipeId,
-        'notes': notes.text.trim(), 'created_by': client.auth.currentUser!.id,
+        'notes': notesText, 'created_by': client.auth.currentUser!.id,
       };
       if (row == null) {
         await mutateOfflineAware('meal_plans', 'insert', data: mealData);
@@ -488,8 +492,26 @@ class _SectionPageState extends State<SectionPage> {
           'sort_order': order++,
         });
       }
+      for (final meal in rows.where((meal) => meal['recipe_id']?.toString() == recipeId)) {
+        await refreshGeneratedShopping(meal['id'].toString(), recipeId);
+      }
       await load();
     } catch (e) { message('Could not save recipe: $e'); }
+  }
+
+  Future<void> removeRecipe(Map<String, dynamic> recipe) async {
+    if (!await confirmDelete(recipe['name'].toString())) return;
+    try {
+      final linkedMeals = rows.where((meal) => meal['recipe_id']?.toString() == recipe['id'].toString()).toList();
+      final items = await loadCachedChildTable('shopping_items', 'family_id', familyId!, 'created_at');
+      final mealIds = linkedMeals.map((m) => m['id'].toString()).toSet();
+      for (final item in items.where((i) => mealIds.contains(i['meal_plan_id']?.toString()) &&
+          i['is_auto_generated'] == true && i['checked'] != true)) {
+        await mutateOfflineAware('shopping_items', 'delete', base: item);
+      }
+      await mutateOfflineAware('recipes', 'delete', base: recipe);
+      await load();
+    } catch (e) { message('Could not delete recipe: $e'); }
   }
 
   Widget recipesView() => FutureBuilder<List<Map<String, dynamic>>>(
@@ -515,7 +537,7 @@ class _SectionPageState extends State<SectionPage> {
                     [i['ingredient_name'], i['quantity'], i['unit']].where((v) => v != null && v.toString().isNotEmpty).join(' ')).join(', '),
                 ].join('\n'),
                 () => saveRecipe(recipe),
-                () => remove('recipes', recipe, recipe['name'].toString()));
+                () => removeRecipe(recipe));
             }),
         if (snap.hasError) ParchmentPanel(child: Text('Could not load recipes: ${snap.error}', style: const TextStyle(color: ink))),
         if (recipes.isEmpty && !snap.hasError) const ParchmentPanel(child: Text('No saved recipes yet. Add family favourites here.', style: TextStyle(color: ink))),
