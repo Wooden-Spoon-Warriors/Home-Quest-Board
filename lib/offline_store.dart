@@ -320,9 +320,11 @@ class OfflineStore {
             }
             if (operation == 'update') {
               final update = Map<String, dynamic>.from(item['data'] as Map)..remove('id');
-              await client.from(table).update(update).eq('id', id);
+              final updated = await client.from(table).update(update).eq('id', id).select('id');
+              if (updated.isEmpty) throw StateError('The server did not accept this update.');
             } else if (operation == 'delete') {
-              await client.from(table).delete().eq('id', id);
+              final deleted = await client.from(table).delete().eq('id', id).select('id');
+              if (deleted.isEmpty) throw StateError('The server did not accept this deletion.');
             }
           }
           item['status'] = 'synced';
