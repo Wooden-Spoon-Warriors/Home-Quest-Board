@@ -5,12 +5,14 @@ import 'main.dart' show ParchmentPanel, ink, timber, brass, forest;
 
 class GuildHallDashboard extends StatefulWidget {
   final VoidCallback onOpenChronicle;
+  final VoidCallback onOpenQuests;
   final VoidCallback onOpenKitchen;
   final VoidCallback onOpenAdventures;
 
   const GuildHallDashboard({
     super.key,
     required this.onOpenChronicle,
+    required this.onOpenQuests,
     required this.onOpenKitchen,
     required this.onOpenAdventures,
   });
@@ -21,7 +23,6 @@ class GuildHallDashboard extends StatefulWidget {
 
 class GuildHallDashboardState extends State<GuildHallDashboard> {
   final _client = Supabase.instance.client;
-  String? _familyId;
   bool _loading = true;
   String? _error;
   DateTime? _lastUpdated;
@@ -96,7 +97,6 @@ class GuildHallDashboardState extends State<GuildHallDashboard> {
 
       if (!mounted) return;
       setState(() {
-        _familyId = familyId;
         _events = results[0];
         _quests = results[1];
         _meals = results[2];
@@ -233,7 +233,7 @@ class GuildHallDashboardState extends State<GuildHallDashboard> {
     final todayQuests = _quests.where((quest) {
       if (quest['status']?.toString() != 'open') return false;
       final due = _date(quest['due_at']);
-      return due != null && !due.isAfter(today.add(const Duration(days: 1)));
+      return due != null && due.isBefore(today.add(const Duration(days: 1)));
     }).toList()
       ..sort((a, b) => (_date(a['due_at']) ?? DateTime(9999)).compareTo(_date(b['due_at']) ?? DateTime(9999)));
 
@@ -260,7 +260,7 @@ class GuildHallDashboardState extends State<GuildHallDashboard> {
       for (final quest in todayQuests.take(3))
         _entry(quest['title']?.toString() ?? 'Untitled quest',
           'Due ${_dateLabel(_date(quest['due_at']))} • ${_memberName(quest['assigned_to'])}',
-          icon: Icons.assignment_late),
+          onTap: widget.onOpenQuests, icon: Icons.assignment_late),
       for (final event in todayEvents.take(3))
         _entry(event['title']?.toString() ?? 'Untitled event',
           _eventLabel(event), onTap: widget.onOpenChronicle, icon: Icons.event),
