@@ -121,6 +121,19 @@ class OfflineStore {
     }
   }
 
+  bool isNetworkFailure(Object error) {
+    final message = error.toString().toLowerCase();
+    return message.contains('socketexception') ||
+        message.contains('failed host lookup') ||
+        message.contains('network is unreachable') ||
+        message.contains('connection refused') ||
+        message.contains('connection reset') ||
+        message.contains('timed out') ||
+        message.contains('clientexception') ||
+        message.contains('xmlhttprequest error') ||
+        message.contains('no address associated with hostname');
+  }
+
   bool _same(Map<String, dynamic> a, Map<String, dynamic> b) {
     String canonical(Map<String, dynamic> value) {
       final keys = value.keys.toList()..sort();
