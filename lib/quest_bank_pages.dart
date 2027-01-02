@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'offline_store.dart';
+import 'offline_sync_banner.dart';
 import 'main.dart' show GuildSection, GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, parchment, ink, brass, forest, guildButtonStyle;
 
 class QuestBankPage extends StatefulWidget {
@@ -347,9 +348,9 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
     body:GuildBackdrop(child:loading?const Center(child:CircularProgressIndicator(color:brass))
       :loadError!=null?Center(child:Padding(padding:const EdgeInsets.all(16),child:ParchmentPanel(child:Text(loadError!,style:const TextStyle(color:ink)))))
       :RefreshIndicator(color:forest,onRefresh:load,child:TabBarView(controller:tabs,children:[
-        ListView(padding:const EdgeInsets.all(12),children:[questsTab(),const SizedBox(height:35)]),
-        ListView(padding:const EdgeInsets.all(12),children:[marketTab(),const SizedBox(height:35)]),
-        ListView(padding:const EdgeInsets.all(12),children:[ledgerTab(),const SizedBox(height:35)]),
+        ListView(padding:const EdgeInsets.all(12),children:[OfflineSyncBanner(userId:currentUser,familyId:familyId!),questsTab(),const SizedBox(height:35)]),
+        ListView(padding:const EdgeInsets.all(12),children:[OfflineSyncBanner(userId:currentUser,familyId:familyId!),marketTab(),const SizedBox(height:35)]),
+        ListView(padding:const EdgeInsets.all(12),children:[OfflineSyncBanner(userId:currentUser,familyId:familyId!),ledgerTab(),const SizedBox(height:35)]),
       ]))),
   );
 }
