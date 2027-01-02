@@ -1,47 +1,45 @@
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Small, family-scoped persistent cache used to render the last known data
-/// when Supabase cannot be reached. This cache is local to this installation.
+/// Encrypted, family-scoped cache for the last successfully loaded server data.
+/// Each installation keeps its own cache; it is never shared between devices.
 class OfflineStore {
   OfflineStore._();
   static final OfflineStore instance = OfflineStore._();
 
-  SharedPreferences? _preferences;
-  Future<SharedPreferences> get _prefs async =>
-      _preferences ??= await SharedPreferences.getInstance();
+  static const FlutterSecureStorage _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
 
   String _prefix(String userId, String familyId) =>
       'family_guild.$userId.$familyId';
 
   String _familyKey(String userId) => 'family_guild.$userId.family_id';
 
-  Future<void> saveFamilyId(String userId, String familyId) async {
-    final prefs = await _prefs;
-    await prefs.setString(_familyKey(userId), familyId);
-  }
+  Future<void> saveFamilyId(String userId, String familyId) =>
+      _storage.write(key: _familyKey(userId), value: familyId);
 
-  Future<String?> readFamilyId(String userId) async {
-    final prefs = await _prefs;
-    return prefs.getString(_familyKey(userId));
-  }
+  Future<String?> readFamilyId(String userId) =>
+      _storage.read(key: _familyKey(userId));
 
   String _tableKey(String userId, String familyId, String table) =>
       '${_prefix(userId, familyId)}.$table';
 
   Future<void> saveRows(String userId, String familyId, String table,
       List<Map<String, dynamic>> rows) async {
-    final prefs = await _prefs;
-    await prefs.setString(_tableKey(userId, familyId, table), jsonEncode(rows));
-    await prefs.setInt('${_tableKey(userId, familyId, table)}.saved_at',
-        DateTime.now().millisecondsSinceEpoch);
+    final key = _tableKey(userId, familyId, table);
+    await _storage.write(key: key, value: jsonEncode(rows));
+    await _storage.write(
+      key: '$key.saved_at',
+      value: DateTime.now().millisecondsSinceEpoch.toString(),
+    );
   }
 
   Future<List<Map<String, dynamic>>?> readRows(
       String userId, String familyId, String table) async {
-    final prefs = await _prefs;
-    final raw = prefs.getString(_tableKey(userId, familyId, table));
+    final key = _tableKey(userId, familyId, table);
+    final raw = await _storage.read(key: key);
     if (raw == null) return null;
     try {
       final decoded = jsonDecode(raw) as List<dynamic>;
@@ -49,25 +47,28 @@ class OfflineStore {
           .map((row) => Map<String, dynamic>.from(row as Map))
           .toList();
     } catch (_) {
-      // Ignore a damaged cache and let the app recover from the server.
-      await prefs.remove(_tableKey(userId, familyId, table));
+      await _storage.delete(key: key);
       return null;
     }
   }
 
   Future<DateTime?> lastSavedAt(
       String userId, String familyId, String table) async {
-    final prefs = await _prefs;
-    final value = prefs.getInt('${_tableKey(userId, familyId, table)}.saved_at');
-    return value == null ? null : DateTime.fromMillisecondsSinceEpoch(value);
+    final value = await _storage.read(
+      key: '${_tableKey(userId, familyId, table)}.saved_at',
+    );
+    final milliseconds = int.tryParse(value ?? '');
+    return milliseconds == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(milliseconds);
   }
 
   Future<void> clearFamily(String userId, String familyId) async {
-    final prefs = await _prefs;
+    final all = await _storage.readAll();
     final prefix = '${_prefix(userId, familyId)}.';
-    for (final key in prefs.getKeys().where((key) => key.startsWith(prefix))) {
-      await prefs.remove(key);
+    for (final key in all.keys.where((key) => key.startsWith(prefix))) {
+      await _storage.delete(key: key);
     }
-    await prefs.remove(_familyKey(userId));
+    await _storage.delete(key: _familyKey(userId));
   }
 }
