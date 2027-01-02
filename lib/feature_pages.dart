@@ -907,16 +907,17 @@ class _SectionPageState extends State<SectionPage> {
     final today = DateTime.now();
     final day = DateTime(today.year, today.month, today.day);
     DateTime? startOf(Map<String, dynamic> r) => DateTime.tryParse(r['starts_on']?.toString() ?? '');
-    final upcoming = rows.where((r) => startOf(r) == null || !startOf(r)!.isBefore(day)).toList()
+    DateTime? endOf(Map<String, dynamic> r) => DateTime.tryParse(r['ends_on']?.toString() ?? '') ?? startOf(r);
+    final upcoming = rows.where((r) => endOf(r) == null || !endOf(r)!.isBefore(day)).toList()
       ..sort((a, b) {
-        final ad = startOf(a), bd = startOf(b);
+        final ad = startOf(a) ?? endOf(a), bd = startOf(b) ?? endOf(b);
         if (ad == null && bd == null) return (a['created_at'] ?? '').toString().compareTo((b['created_at'] ?? '').toString());
         if (ad == null) return 1;
         if (bd == null) return -1;
         return ad.compareTo(bd);
       });
-    final past = rows.where((r) => startOf(r) != null && startOf(r)!.isBefore(day)).toList()
-      ..sort((a, b) => startOf(b)!.compareTo(startOf(a)!));
+    final past = rows.where((r) => endOf(r) != null && endOf(r)!.isBefore(day)).toList()
+      ..sort((a, b) => endOf(b)!.compareTo(endOf(a)!));
 
     Widget adventureCard(Map<String, dynamic> r) {
       final id = r['id'].toString();
