@@ -1,0 +1,403 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+const enc = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const dec = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+const buffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+async function decryptToken(ciphertext: string, iv: string) {
+  const raw = dec(Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY") ?? "");
+  if (raw.length !== 32) throw new Error("Google token encryption is not configured.");
+  const key = await crypto.subtle.importKey("raw", buffer(raw), "AES-GCM", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: buffer(dec(iv)) }, key, buffer(dec(ciphertext)));
+  return new TextDecoder().decode(plain);
+}
+
+async function refreshAccessToken(refreshToken: string) {
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: Deno.env.get("GOOGLE_WEB_CLIENT_ID") ?? "",
+      client_secret: Deno.env.get("GOOGLE_WEB_CLIENT_SECRET") ?? "",
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    }),
+  });
+  const body = await response.json();
+  if (!response.ok || !body.access_token) {
+    console.error("Google refresh failed:", body.error);
+    throw new Error("A connected Google account needs to be reconnected. Open Google Calendar settings and reconnect it.");
+  }
+  return String(body.access_token);
+}
+
+async function googleRequest(token: string, path: string, init: RequestInit = {}) {
+  const response = await fetch("https://www.googleapis.com/calendar/v3" + path, {
+    ...init,
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+  const text = await response.text();
+  let data: any = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
+  if (!response.ok) {
+    const error = new Error(String(data?.error?.message ?? "Google Calendar request failed."));
+    (error as any).status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function googleDate(value: any, allDay: boolean) {
+  if (!value) return null;
+  return allDay ? value.date : value.dateTime;
+}
+function eventPayload(row: Record<string, any>) {
+  const allDay = row.all_day === true;
+  const start = new Date(row.starts_at);
+  const end = new Date(row.ends_at);
+  const privateProps = {
+    familyGuildEventId: String(row.id),
+    familyGuildPerson: String(row.person ?? "Everyone"),
+    familyGuildCategory: String(row.category ?? "other"),
+  };
+  const payload: Record<string, any> = {
+    summary: String(row.title ?? "Family event"),
+    location: String(row.location ?? ""),
+    description: String(row.notes ?? ""),
+    extendedProperties: { private: privateProps },
+    reminders: row.reminder_minutes == null
+      ? { useDefault: false, overrides: [] }
+      : { useDefault: false, overrides: [{ method: "popup", minutes: Number(row.reminder_minutes) }] },
+  };
+  if (allDay) {
+    const startDate = start.toISOString().slice(0, 10);
+    const endDate = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) + 86400000)
+      .toISOString().slice(0, 10);
+    payload.start = { date: startDate };
+    payload.end = { date: endDate };
+  } else {
+    payload.start = { dateTime: start.toISOString() };
+    payload.end = { dateTime: end.toISOString() };
+  }
+  return payload;
+}
+function localEventFromGoogle(event: any, familyId: string) {
+  const allDay = !!event.start?.date;
+  const start = googleDate(event.start, allDay);
+  const end = googleDate(event.end, allDay);
+  if (!start || !end) return null;
+  const props = event.extendedProperties?.private ?? {};
+  const startDate = allDay ? new Date(start + "T00:00:00.000Z") : new Date(start);
+  const endDate = allDay ? new Date(new Date(end + "T00:00:00.000Z").getTime() - 1000) : new Date(end);
+  return {
+    id: props.familyGuildEventId || crypto.randomUUID(),
+    family_id: familyId,
+    title: String(event.summary ?? "(No title)"),
+    starts_at: startDate.toISOString(),
+    ends_at: endDate.toISOString(),
+    all_day: allDay,
+    person: String(props.familyGuildPerson ?? "Everyone"),
+    category: String(props.familyGuildCategory ?? "other"),
+    location: String(event.location ?? ""),
+    notes: String(event.description ?? ""),
+    reminder_minutes: event.reminders?.overrides?.find((r: any) => r.method === "popup")?.minutes ?? null,
+    google_event_id: String(event.id),
+    google_etag: event.etag ?? null,
+    google_updated_at: event.updated ?? null,
+    google_synced_at: new Date().toISOString(),
+  };
+}
+
+async function syncFamily(admin: any, familyId: string) {
+  const { data: connections, error: connectionError } = await admin
+    .from("google_calendar_connections")
+    .select("user_id, google_email, refresh_token_ciphertext, refresh_token_iv")
+    .eq("family_id", familyId);
+  if (connectionError) throw connectionError;
+  if (!connections?.length) return { skipped: true, reason: "No Google accounts are connected." };
+
+  const { data: existingState, error: stateError } = await admin
+    .from("family_google_calendar_state").select("*").eq("family_id", familyId).maybeSingle();
+  if (stateError) throw stateError;
+
+  const now = Date.now();
+  if (existingState?.sync_lock_until && new Date(existingState.sync_lock_until).getTime() > now) {
+    return { skipped: true, reason: "A calendar sync is already running." };
+  }
+  const lockUntil = new Date(now + 4 * 60 * 1000).toISOString();
+  const { error: lockError } = await admin.from("family_google_calendar_state").upsert({
+    family_id: familyId,
+    calendar_id: existingState?.calendar_id ?? null,
+    calendar_name: existingState?.calendar_name ?? "The Family Guild",
+    calendar_owner_user_id: existingState?.calendar_owner_user_id ?? null,
+    sync_token: existingState?.sync_token ?? null,
+    sync_lock_until: lockUntil,
+    updated_at: new Date().toISOString(),
+  });
+  if (lockError) throw lockError;
+
+  try {
+    const accessTokens: Array<{ userId: string; email: string; token: string }> = [];
+    for (const connection of connections) {
+      try {
+        const refresh = await decryptToken(connection.refresh_token_ciphertext, connection.refresh_token_iv);
+        accessTokens.push({
+          userId: connection.user_id,
+          email: connection.google_email,
+          token: await refreshAccessToken(refresh),
+        });
+      } catch (error) {
+        console.error("Could not refresh Google connection for", connection.google_email, error);
+      }
+    }
+    if (!accessTokens.length) throw new Error("All connected Google accounts need to be reconnected.");
+
+    let calendarId = existingState?.calendar_id ?? null;
+    let calendarOwner = existingState?.calendar_owner_user_id ?? null;
+    let token = accessTokens.find(x => x.userId === calendarOwner)?.token ?? accessTokens[0].token;
+    if (!calendarId) {
+      const created = await googleRequest(token, "/calendars", {
+        method: "POST",
+        body: JSON.stringify({
+          summary: "The Family Guild",
+          description: "Shared family events managed by The Family Guild app.",
+          timeZone: "Europe/London",
+        }),
+      });
+      calendarId = String(created.id);
+      calendarOwner = accessTokens.find(x => x.token === token)?.userId ?? accessTokens[0].userId;
+      const { error } = await admin.from("family_google_calendar_state").upsert({
+        family_id: familyId, calendar_id: calendarId, calendar_name: "The Family Guild",
+        calendar_owner_user_id: calendarOwner, sync_lock_until: lockUntil,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+    }
+
+    const encodedCalendar = encodeURIComponent(calendarId);
+    let syncToken = existingState?.calendar_id === calendarId ? existingState?.sync_token ?? null : null;
+    let fullSync = !syncToken;
+    let pages: any[] = [];
+    let pageToken: string | null = null;
+    let nextSyncToken: string | null = null;
+
+    const readChanges = async (incremental: boolean) => {
+      pages = [];
+      pageToken = null;
+      nextSyncToken = null;
+      do {
+        const params = new URLSearchParams({ maxResults: "2500", singleEvents: "true" });
+        if (incremental && syncToken) params.set("syncToken", syncToken);
+        if (pageToken) params.set("pageToken", pageToken);
+        const response = await googleRequest(token, "/calendars/" + encodedCalendar + "/events?" + params.toString());
+        pages.push(...(response.items ?? []));
+        pageToken = response.nextPageToken ?? null;
+        nextSyncToken = response.nextSyncToken ?? nextSyncToken;
+      } while (pageToken);
+    };
+    try {
+      await readChanges(!fullSync);
+    } catch (error) {
+      if ((error as any).status !== 410 || fullSync) throw error;
+      syncToken = null;
+      fullSync = true;
+      await readChanges(false);
+    }
+
+    let imported = 0, updated = 0, deleted = 0, conflicts = 0;
+    for (const remote of pages) {
+      const remoteId = String(remote.id ?? "");
+      if (!remoteId) continue;
+      const { data: existing } = await admin.from("family_events").select("*")
+        .eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
+      if (remote.status === "cancelled") {
+        if (existing) {
+          await admin.from("family_events").delete().eq("id", existing.id);
+          deleted++;
+        }
+        continue;
+      }
+      const mapped = localEventFromGoogle(remote, familyId);
+      if (!mapped) continue;
+      if (!existing) {
+        const { error } = await admin.from("family_events").upsert(mapped, { onConflict: "id" });
+        if (error) throw error;
+        imported++;
+        continue;
+      }
+      const localTime = new Date(existing.updated_at ?? existing.created_at ?? 0).getTime();
+      const lastSync = new Date(existing.google_synced_at ?? 0).getTime();
+      const remoteTime = new Date(remote.updated ?? 0).getTime();
+      const localChanged = localTime > lastSync + 1000;
+      const remoteChanged = remoteTime > lastSync + 1000;
+      if (localChanged && remoteChanged) {
+        const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
+          .eq("family_id", familyId).eq("family_event_id", existing.id).is("resolved_at", null).maybeSingle();
+        if (!prior) {
+          await admin.from("google_calendar_sync_conflicts").insert({
+            family_id: familyId, family_event_id: existing.id,
+            local_snapshot: existing, google_snapshot: remote,
+          });
+        }
+        conflicts++;
+        continue;
+      }
+      if (remoteChanged) {
+        const { error } = await admin.from("family_events").update({
+          title: mapped.title, starts_at: mapped.starts_at, ends_at: mapped.ends_at,
+          all_day: mapped.all_day, person: mapped.person, category: mapped.category,
+          location: mapped.location, notes: mapped.notes, reminder_minutes: mapped.reminder_minutes,
+          google_etag: mapped.google_etag, google_updated_at: mapped.google_updated_at,
+          google_synced_at: new Date().toISOString(), google_sync_error: null,
+        }).eq("id", existing.id);
+        if (error) throw error;
+        updated++;
+      }
+    }
+
+    // Push local creations and edits that have not been reflected in Google.
+    const { data: localRows, error: localError } = await admin.from("family_events")
+      .select("*").eq("family_id", familyId);
+    if (localError) throw localError;
+    for (const row of (localRows ?? [])) {
+      const localTime = new Date(row.updated_at ?? row.created_at ?? 0).getTime();
+      const lastSync = new Date(row.google_synced_at ?? 0).getTime();
+      if (row.google_event_id && localTime <= lastSync + 1000) continue;
+      const { data: unresolved } = await admin.from("google_calendar_sync_conflicts").select("id")
+        .eq("family_id", familyId).eq("family_event_id", row.id).is("resolved_at", null).maybeSingle();
+      if (unresolved) continue;
+      const payload = eventPayload(row);
+      try {
+        let remote: any;
+        if (row.google_event_id) {
+          remote = await googleRequest(token, "/calendars/" + encodedCalendar + "/events/" +
+            encodeURIComponent(row.google_event_id), {
+              method: "PATCH",
+              headers: row.google_etag ? { "If-Match": row.google_etag } : {},
+              body: JSON.stringify(payload),
+            });
+        } else {
+          remote = await googleRequest(token, "/calendars/" + encodedCalendar + "/events", {
+            method: "POST", body: JSON.stringify(payload),
+          });
+        }
+        await admin.from("family_events").update({
+          google_event_id: remote.id, google_etag: remote.etag ?? null,
+          google_updated_at: remote.updated ?? null,
+          google_synced_at: new Date().toISOString(), google_sync_error: null,
+        }).eq("id", row.id);
+        updated++;
+      } catch (error) {
+        if ((error as any).status === 412 || (error as any).status === 409) {
+          const remote = row.google_event_id
+            ? await googleRequest(token, "/calendars/" + encodedCalendar + "/events/" + encodeURIComponent(row.google_event_id))
+            : null;
+          await admin.from("google_calendar_sync_conflicts").insert({
+            family_id: familyId, family_event_id: row.id,
+            local_snapshot: row, google_snapshot: remote ?? {},
+          });
+          conflicts++;
+        } else {
+          await admin.from("family_events").update({ google_sync_error: String(error) }).eq("id", row.id);
+          throw error;
+        }
+      }
+    }
+
+    // Local deletions are captured by the database trigger and replayed to Google.
+    const { data: tombstones, error: tombstoneError } = await admin.from("google_calendar_event_tombstones")
+      .select("*").eq("family_id", familyId);
+    if (tombstoneError) throw tombstoneError;
+    for (const tombstone of (tombstones ?? [])) {
+      if (tombstone.google_event_id) {
+        try {
+          await googleRequest(token, "/calendars/" + encodedCalendar + "/events/" +
+            encodeURIComponent(tombstone.google_event_id), { method: "DELETE" });
+        } catch (error) {
+          if ((error as any).status !== 404 && (error as any).status !== 410) throw error;
+        }
+      }
+      await admin.from("google_calendar_event_tombstones").delete().eq("id", tombstone.id);
+    }
+
+    const { error: saveStateError } = await admin.from("family_google_calendar_state").update({
+      sync_token: nextSyncToken ?? syncToken,
+      last_synced_at: new Date().toISOString(),
+      sync_lock_until: null,
+      updated_at: new Date().toISOString(),
+    }).eq("family_id", familyId);
+    if (saveStateError) throw saveStateError;
+    return {
+      calendarId, calendarName: "The Family Guild", fullSync,
+      imported, updated, deleted, conflicts, syncedAt: new Date().toISOString(),
+    };
+  } finally {
+    await admin.from("family_google_calendar_state")
+      .update({ sync_lock_until: null, updated_at: new Date().toISOString() })
+      .eq("family_id", familyId);
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "POST required." }, 405);
+  try {
+    const url = Deno.env.get("SUPABASE_URL") ?? "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const body = await req.json().catch(() => ({}));
+    const cronSecret = Deno.env.get("GOOGLE_CALENDAR_CRON_SECRET") ?? "";
+    const suppliedCronSecret = req.headers.get("x-cron-secret") ?? "";
+    const isCron = !!cronSecret && suppliedCronSecret === cronSecret;
+    let familyIds: string[] = [];
+    if (isCron) {
+      const { data, error } = await admin.from("family_google_calendar_state").select("family_id");
+      if (error) throw error;
+      familyIds = (data ?? []).map((x: any) => String(x.family_id));
+      const { data: connected, error: connectedError } = await admin.from("google_calendar_connections").select("family_id");
+      if (connectedError) throw connectedError;
+      familyIds = [...new Set([...familyIds, ...(connected ?? []).map((x: any) => String(x.family_id))])];
+    } else {
+      const authHeader = req.headers.get("Authorization") ?? "";
+      const accessToken = authHeader.replace(/^Bearer\s+/i, "");
+      if (!accessToken) return json({ error: "Authentication required." }, 401);
+      const userClient = createClient(url, anonKey, { global: { headers: { Authorization: "Bearer " + accessToken } }, auth: { persistSession: false } });
+      const { data: userData, error: userError } = await userClient.auth.getUser();
+      if (userError || !userData.user) return json({ error: "Invalid session." }, 401);
+      const { data: member, error: memberError } = await admin.from("family_members")
+        .select("family_id").eq("user_id", userData.user.id).maybeSingle();
+      if (memberError) throw memberError;
+      if (!member) return json({ error: "Your account is not linked to a family." }, 403);
+      familyIds = [String(member.family_id)];
+    }
+
+    const results = [];
+    for (const familyId of familyIds) {
+      try {
+        results.push({ familyId, ...(await syncFamily(admin, familyId)) });
+      } catch (error) {
+        console.error("Google Calendar sync failed for family", familyId, error);
+        results.push({ familyId, error: String(error) });
+      }
+    }
+    const failures = results.filter(x => "error" in x);
+    return json({ success: failures.length === 0, results }, failures.length ? 207 : 200);
+  } catch (error) {
+    console.error("google-calendar-sync error:", error);
+    return json({ error: String(error) }, 500);
+  }
+});
