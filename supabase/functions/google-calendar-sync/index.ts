@@ -10,7 +10,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const enc = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const dec = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
-const buffer = (bytes: Uint8Array) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+const buffer = (bytes: Uint8Array): ArrayBuffer => {\n  const copy = new ArrayBuffer(bytes.byteLength);\n  new Uint8Array(copy).set(bytes);\n  return copy;\n};
 
 async function decryptToken(ciphertext: string, iv: string) {
   const raw = dec(Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY") ?? "");
