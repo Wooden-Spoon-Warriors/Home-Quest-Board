@@ -87,7 +87,8 @@ class _FamilyGateState extends State<FamilyGate> {
         await OfflineStore.instance.saveFamilyId(user.id, rows.first['family_id'].toString());
       }
       return List<Map<String, dynamic>>.from(rows);
-    } catch (_) {
+    } catch (e) {
+      if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
       final id = await OfflineStore.instance.readFamilyId(user.id);
       if (id == null) rethrow;
       return [{'family_id': id, 'display_name': 'Family member', 'role': 'parent'}];
@@ -389,16 +390,19 @@ class _GuildHallPageState extends State<GuildHallPage> {
           .select('family_id').eq('user_id', userId).single();
       familyId = membership['family_id'].toString();
       await store.saveFamilyId(userId, familyId);
-    } catch (_) {
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
       familyId = await store.readFamilyId(userId);
       if (familyId == null) rethrow;
     }
+    store.startAutomaticSync(userId, familyId);
     try {
       final family = await client.from('families')
           .select('name, invite_code').eq('id', familyId).single();
       await store.saveRows(userId, familyId, 'families', [Map<String, dynamic>.from(family)]);
       return Map<String, dynamic>.from(family);
-    } catch (_) {
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
       final cached = await store.readRows(userId, familyId, 'families');
       if (cached == null || cached.isEmpty) rethrow;
       return cached.first;
