@@ -288,6 +288,91 @@ class _SectionPageState extends State<SectionPage> {
     } catch (e) { message('Could not save meal: $e'); }
   }
 
+
+  Future<void> saveRecipe([Map<String, dynamic>? row]) async {
+    final existingIngredients = row == null ? <Map<String, dynamic>>[] :
+      await loadCachedChildTable('recipe_ingredients', 'recipe_id', row['id'].toString(), 'sort_order');
+    final ingredientText = existingIngredients.map((i) =>
+      [i['ingredient_name'], i['quantity'], i['unit'], i['category']]
+        .map((v) => (v ?? '').toString()).join(' | ')).join('\n');
+    const fields = ['Recipe name', 'Instructions', 'Prep minutes', 'Cook minutes', 'Servings', 'Ingredients (one per line: name | quantity | unit | category)'];
+    final v = await form(row == null ? 'Add saved recipe' : 'Edit saved recipe', fields, {
+      fields[0]: row?['name']?.toString() ?? '',
+      fields[1]: row?['instructions']?.toString() ?? '',
+      fields[2]: row?['prep_minutes']?.toString() ?? '',
+      fields[3]: row?['cook_minutes']?.toString() ?? '',
+      fields[4]: row?['servings']?.toString() ?? '',
+      fields[5]: ingredientText,
+    });
+    if (v == null) return;
+    try {
+      int? optionalInt(String value) => value.trim().isEmpty ? null : int.parse(value.trim());
+      final recipeData = <String, dynamic>{
+        'family_id': familyId, 'name': v[fields[0]], 'instructions': v[fields[1]],
+        'prep_minutes': optionalInt(v[fields[2]]!), 'cook_minutes': optionalInt(v[fields[3]]!),
+        'servings': optionalInt(v[fields[4]]!), 'created_by': client.auth.currentUser!.id,
+      };
+      String recipeId;
+      if (row == null) {
+        recipeId = OfflineStore.instance.newId();
+        recipeData['id'] = recipeId;
+        await mutateOfflineAware('recipes', 'insert', data: recipeData);
+      } else {
+        recipeId = row['id'].toString();
+        recipeData.remove('created_by');
+        await mutateOfflineAware('recipes', 'update', data: recipeData, base: row);
+      }
+      // Ingredient replacement is queued row-by-row when offline. Existing ingredients
+      // are deleted only after the recipe save succeeds, and their IDs remain stable in the queue.
+      for (final ingredient in existingIngredients) {
+        await mutateOfflineAware('recipe_ingredients', 'delete', base: ingredient);
+      }
+      var order = 0;
+      for (final line in v[fields[5]]!.split('\n').where((line) => line.trim().isNotEmpty)) {
+        final parts = line.split('|').map((part) => part.trim()).toList();
+        await mutateOfflineAware('recipe_ingredients', 'insert', data: {
+          'family_id': familyId, 'recipe_id': recipeId,
+          'ingredient_name': parts[0], 'quantity': parts.length > 1 ? parts[1] : '',
+          'unit': parts.length > 2 ? parts[2] : '',
+          'category': parts.length > 3 && parts[3].isNotEmpty ? parts[3] : 'Other',
+          'sort_order': order++,
+        });
+      }
+      await load();
+    } catch (e) { message('Could not save recipe: $e'); }
+  }
+
+  Widget recipesView() => FutureBuilder<List<Map<String, dynamic>>>(
+    future: loadCachedChildTable('recipes', 'family_id', familyId ?? '', 'name'),
+    builder: (context, snap) {
+      final recipes = snap.data ?? [];
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('SAVED RECIPES', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
+        for (final recipe in recipes)
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: loadCachedChildTable('recipe_ingredients', 'recipe_id', recipe['id'].toString(), 'sort_order'),
+            builder: (context, ingredientsSnap) {
+              final ingredients = ingredientsSnap.data ?? [];
+              final timing = [
+                if (recipe['prep_minutes'] != null) 'Prep ${recipe['prep_minutes']}m',
+                if (recipe['cook_minutes'] != null) 'Cook ${recipe['cook_minutes']}m',
+                if (recipe['servings'] != null) 'Serves ${recipe['servings']}',
+              ].join(' • ');
+              return card(recipe['name'].toString(), timing,
+                [
+                  if (recipe['instructions']?.toString().isNotEmpty == true) recipe['instructions'].toString(),
+                  if (ingredients.isNotEmpty) 'Ingredients: ' + ingredients.map((i) =>
+                    [i['ingredient_name'], i['quantity'], i['unit']].where((v) => v != null && v.toString().isNotEmpty).join(' ')).join(', '),
+                ].join('\n'),
+                () => saveRecipe(recipe),
+                () => remove('recipes', recipe, recipe['name'].toString()));
+            }),
+        if (snap.hasError) ParchmentPanel(child: Text('Could not load recipes: ${snap.error}', style: const TextStyle(color: ink))),
+        if (recipes.isEmpty && !snap.hasError) const ParchmentPanel(child: Text('No saved recipes yet. Add family favourites here.', style: TextStyle(color: ink))),
+        TextButton.icon(onPressed: saveRecipe, icon: const Icon(Icons.add, color: forest), label: const Text('ADD RECIPE', style: TextStyle(color: forest))),
+      ]);
+    });
+
   Future<void> saveChild([Map<String, dynamic>? row]) async {
     const fields = ['Name', 'Date of birth', 'Notes'];
     final initial = {'Name': row?['name']?.toString() ?? '', 'Date of birth': row?['date_of_birth']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
@@ -361,6 +446,8 @@ class _SectionPageState extends State<SectionPage> {
   ]);
 
   Widget kitchenView() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    recipesView(),
+    const SizedBox(height: 12),
     const Text('MEAL PLAN', style: TextStyle(color: paper, fontWeight: FontWeight.bold)),
     for (final r in rows) card(r['meal_name'].toString(), r['meal_date'].toString(), r['notes']?.toString() ?? '', () => saveMeal(r), () => remove('meal_plans', r, r['meal_name'].toString())),
     if (rows.isEmpty) const ParchmentPanel(child: Text('No meals planned yet.', style: TextStyle(color: ink))),
