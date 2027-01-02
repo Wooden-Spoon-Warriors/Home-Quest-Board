@@ -218,14 +218,44 @@ async function syncFamily(admin: any, familyId: string) {
       const remoteId = String(remote.id ?? "");
       if (!remoteId) continue;
       const { data: pendingDelete } = await admin.from("google_calendar_event_tombstones")
-        .select("id").eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
-      if (pendingDelete && remote.status !== "cancelled") continue;
+        .select("id, local_snapshot").eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
+      if (pendingDelete && remote.status !== "cancelled") {
+        const baseline = new Date(pendingDelete.local_snapshot?.google_synced_at ?? 0).getTime();
+        const remoteTime = new Date(remote.updated ?? 0).getTime();
+        if (remoteTime > baseline + 1000) {
+          const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
+            .eq("family_id", familyId).eq("family_event_id", pendingDelete.local_snapshot.id).is("resolved_at", null).maybeSingle();
+          if (!prior) {
+            await admin.from("google_calendar_sync_conflicts").insert({
+              family_id: familyId, family_event_id: pendingDelete.local_snapshot.id,
+              local_snapshot: { ...pendingDelete.local_snapshot, _deleted: true },
+              google_snapshot: remote,
+            });
+          }
+          conflicts++;
+        }
+        continue;
+      }
       const { data: existing } = await admin.from("family_events").select("*")
         .eq("family_id", familyId).eq("google_event_id", remoteId).maybeSingle();
       if (remote.status === "cancelled") {
         if (existing) {
-          await admin.from("family_events").delete().eq("id", existing.id);
-          deleted++;
+          const localTime = new Date(existing.updated_at ?? existing.created_at ?? 0).getTime();
+          const lastSync = new Date(existing.google_synced_at ?? 0).getTime();
+          if (localTime > lastSync + 1000) {
+            const { data: prior } = await admin.from("google_calendar_sync_conflicts").select("id")
+              .eq("family_id", familyId).eq("family_event_id", existing.id).is("resolved_at", null).maybeSingle();
+            if (!prior) {
+              await admin.from("google_calendar_sync_conflicts").insert({
+                family_id: familyId, family_event_id: existing.id,
+                local_snapshot: existing, google_snapshot: remote,
+              });
+            }
+            conflicts++;
+          } else {
+            await admin.from("family_events").delete().eq("id", existing.id);
+            deleted++;
+          }
         }
         continue;
       }
@@ -321,6 +351,10 @@ async function syncFamily(admin: any, familyId: string) {
       .select("*").eq("family_id", familyId);
     if (tombstoneError) throw tombstoneError;
     for (const tombstone of (tombstones ?? [])) {
+      const { data: unresolvedDeleteConflict } = await admin.from("google_calendar_sync_conflicts")
+        .select("id").eq("family_id", familyId).eq("family_event_id", tombstone.family_event_id)
+        .is("resolved_at", null).maybeSingle();
+      if (unresolvedDeleteConflict) continue;
       if (tombstone.google_event_id) {
         try {
           await googleRequest(token, "/calendars/" + encodedCalendar + "/events/" +
