@@ -435,34 +435,44 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
   }
   if (!token) throw new Error("The Google account that owns the shared calendar must reconnect.");
   const calendar = encodeURIComponent(state.calendar_id);
+  const latestRemote = conflict.google_snapshot;
   if (choice === "keep_local") {
-    if (!event) throw new Error("The Family Guild version of this event no longer exists.");
-    const remoteId = event.google_event_id;
-    const payload = eventPayload(event);
-    let remote: any;
-    const latestRemote = conflict.google_snapshot;
-    if (remoteId && latestRemote?.status !== "cancelled" && latestRemote?.status !== "missing") {
-      remote = await googleRequest(token, "/calendars/" + calendar + "/events/" + encodeURIComponent(remoteId), {
-        method: "PATCH",
-        headers: latestRemote?.etag ? { "If-Match": latestRemote.etag } : {},
-        body: JSON.stringify(payload),
-      });
+    if (!event) {
+      if (latestRemote?.id && latestRemote.status !== "cancelled" && latestRemote.status !== "missing") {
+        try {
+          await googleRequest(token, "/calendars/" + calendar + "/events/" + encodeURIComponent(latestRemote.id), {
+            method: "DELETE",
+          });
+        } catch (error) {
+          if ((error as any).status !== 404 && (error as any).status !== 410) throw error;
+        }
+      }
     } else {
-      remote = await googleRequest(token, "/calendars/" + calendar + "/events", {
-        method: "POST", body: JSON.stringify(payload),
-      });
+      const remoteId = event.google_event_id;
+      const payload = eventPayload(event);
+      let remote: any;
+      if (remoteId && latestRemote?.status !== "cancelled" && latestRemote?.status !== "missing") {
+        remote = await googleRequest(token, "/calendars/" + calendar + "/events/" + encodeURIComponent(remoteId), {
+          method: "PATCH",
+          headers: latestRemote?.etag ? { "If-Match": latestRemote.etag } : {},
+          body: JSON.stringify(payload),
+        });
+      } else {
+        remote = await googleRequest(token, "/calendars/" + calendar + "/events", {
+          method: "POST", body: JSON.stringify(payload),
+        });
+      }
+      await admin.from("family_events").update({
+        google_event_id: remote.id, google_etag: remote.etag ?? null,
+        google_updated_at: remote.updated ?? null, google_synced_at: new Date().toISOString(),
+        google_sync_error: null,
+      }).eq("id", event.id);
     }
-    await admin.from("family_events").update({
-      google_event_id: remote.id, google_etag: remote.etag ?? null,
-      google_updated_at: remote.updated ?? null, google_synced_at: new Date().toISOString(),
-      google_sync_error: null,
-    }).eq("id", event.id);
   } else {
-    const remote = conflict.google_snapshot;
-    if (!remote || !remote.id || remote.status === "cancelled" || remote.status === "missing") {
+    if (!latestRemote || !latestRemote.id || latestRemote.status === "cancelled" || latestRemote.status === "missing") {
       if (event) await admin.from("family_events").delete().eq("id", event.id);
     } else {
-      const mapped = localEventFromGoogle(remote, familyId, state.calendar_owner_user_id);
+      const mapped = localEventFromGoogle(latestRemote, familyId, state.calendar_owner_user_id);
       if (!mapped) throw new Error("The Google version of this event cannot be imported.");
       if (event) {
         const { id, family_id, ...fields } = mapped;
@@ -474,6 +484,8 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
       }
     }
   }
+  await admin.from("google_calendar_event_tombstones")
+    .delete().eq("family_id", familyId).eq("family_event_id", conflict.family_event_id);
   await admin.from("google_calendar_sync_conflicts").update({
     resolved_at: new Date().toISOString(), resolution: choice,
   }).eq("id", conflictId);
