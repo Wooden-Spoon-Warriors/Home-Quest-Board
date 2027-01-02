@@ -372,6 +372,9 @@ class _SectionPageState extends State<SectionPage> {
       await mutateOfflineAware('shopping_items', 'delete', base: item);
     }
     final ingredients = await loadCachedChildTable('recipe_ingredients', 'recipe_id', recipeId, 'sort_order');
+    final checkedNames = existing.where((i) => i['meal_plan_id']?.toString() == mealId &&
+        i['is_auto_generated'] == true && i['checked'] == true)
+      .map((i) => i['name'].toString().trim().toLowerCase()).toSet();
     final grouped = <String, Map<String, dynamic>>{};
     for (final ingredient in ingredients) {
       final name = ingredient['ingredient_name'].toString().trim();
@@ -390,6 +393,7 @@ class _SectionPageState extends State<SectionPage> {
       }
     }
     for (final item in grouped.values) {
+      if (checkedNames.contains(item['name'].toString().trim().toLowerCase())) continue;
       final unit = item['unit'].toString();
       final quantity = item['quantity'].toString();
       await mutateOfflineAware('shopping_items', 'insert', data: {
