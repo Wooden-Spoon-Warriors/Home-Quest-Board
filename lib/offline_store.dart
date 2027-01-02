@@ -239,6 +239,14 @@ class OfflineStore {
     return canonical(a) == canonical(b);
   }
 
+  bool _containsPatch(Map<String, dynamic> remote, Map<String, dynamic> patch) {
+    for (final entry in patch.entries) {
+      if (entry.key == 'id') continue;
+      if (jsonEncode(remote[entry.key]) != jsonEncode(entry.value)) return false;
+    }
+    return true;
+  }
+
   /// Replays queued CRUD in order. Updates/deletes are applied only if the
   /// server row still matches the version originally edited; otherwise flagged.
   Future<void> syncPending(String userId, String familyId) async {
@@ -263,6 +271,22 @@ class OfflineStore {
           } else {
             final remote = await client.from(table).select().eq('id', id).maybeSingle();
             final base = Map<String, dynamic>.from(item['base'] as Map? ?? {});
+            if (operation == 'delete' && remote == null) {
+              // The delete may have succeeded just before a connection dropped.
+              item['status'] = 'synced';
+              item['synced_at'] = DateTime.now().toUtc().toIso8601String();
+              changed = true;
+              continue;
+            }
+            if (operation == 'update' && remote != null &&
+                _containsPatch(Map<String, dynamic>.from(remote),
+                    Map<String, dynamic>.from(item['data'] as Map))) {
+              // The update already reached the server before the connection dropped.
+              item['status'] = 'synced';
+              item['synced_at'] = DateTime.now().toUtc().toIso8601String();
+              changed = true;
+              continue;
+            }
             if (remote == null || !_same(Map<String, dynamic>.from(remote), base)) {
               item['status'] = 'conflict';
               item['server'] = remote == null ? null : Map<String, dynamic>.from(remote);
@@ -271,7 +295,8 @@ class OfflineStore {
               continue;
             }
             if (operation == 'update') {
-              await client.from(table).update(Map<String, dynamic>.from(item['data'] as Map)).eq('id', id);
+              final update = Map<String, dynamic>.from(item['data'] as Map)..remove('id');
+              await client.from(table).update(update).eq('id', id);
             } else if (operation == 'delete') {
               await client.from(table).delete().eq('id', id);
             }
