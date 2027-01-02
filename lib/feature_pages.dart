@@ -197,17 +197,20 @@ class _SectionPageState extends State<SectionPage> {
     final user = client.auth.currentUser!;
     final family = familyId!;
     final store = OfflineStore.instance;
+    final cached = await store.readRows(user.id, family, table) ?? [];
     try {
       final result = await client.from(table).select()
           .eq(filterField, filterValue).order(orderField);
-      final rows = await store.overlayPending(user.id, family, table,
-          List<Map<String, dynamic>>.from(result));
+      final fresh = List<Map<String, dynamic>>.from(result);
+      final combined = [
+        ...cached.where((row) => row[filterField]?.toString() != filterValue),
+        ...fresh,
+      ];
+      final rows = await store.overlayPending(user.id, family, table, combined);
       await store.saveRows(user.id, family, table, rows);
       return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
     } catch (e) {
       if (!store.isNetworkFailure(e)) rethrow;
-      final cached = await store.readRows(user.id, family, table);
-      if (cached == null) return [];
       final rows = await store.overlayPending(user.id, family, table, cached);
       return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
     }
