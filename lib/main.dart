@@ -558,7 +558,7 @@ class _GuildHallPageState extends State<GuildHallPage> {
         label: const Text('CHECK FOR APP UPDATES', style: TextStyle(color: parchment)))),
       const SizedBox(height: 12),
       Center(child: TextButton.icon(
-        onPressed: () => Supabase.instance.client.auth.signOut(),
+        onPressed: () async { OfflineStore.instance.stopAutomaticSync(); await Supabase.instance.client.auth.signOut(); },
         icon: const Icon(Icons.logout, color: parchment),
         label: const Text('SIGN OUT', style: TextStyle(color: parchment)))),
       const Center(child: Text('A HOME FOR YOUR NEXT ADVENTURE', style: TextStyle(color: parchment, fontSize: 10, letterSpacing: 1.5))),
