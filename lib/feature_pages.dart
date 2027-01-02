@@ -99,6 +99,7 @@ class _SectionPageState extends State<SectionPage> {
       next = next
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'meal_plans', callback: (_) { if (mounted) load(); })
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'shopping_items', callback: (_) { if (mounted) setState(() {}); });
+        .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'family_events', callback: (_) { if (mounted) load(); });
     } else if (adventures) {
       next = next
         .onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'adventures', callback: (_) { if (mounted) load(); })
