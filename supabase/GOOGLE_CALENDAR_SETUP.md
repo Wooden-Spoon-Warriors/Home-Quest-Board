@@ -114,7 +114,7 @@ The cron caller's service-role key and cron secret are stored in Vault, not in t
 - Deletions from Family Guild are queued server-side and replayed to Google.
 - The app's existing offline event queue remains in place. Google sync resumes when the app is online or the scheduled job runs.
 - Local Android reminders remain managed by Family Guild. Google Calendar reminders are also written for synced events.
-- Personal busy/free checks are not part of this stage; they remain a separate later feature.
+- Google recurring events are imported as individual occurrences because the Family Guild event model does not currently support recurrence rules. You can edit or delete a single occurrence from Family Guild; manage the full repeating series in Google Calendar.\n- Personal busy/free checks are not part of this stage; they remain a separate later feature.
 
 ## Security model
 
