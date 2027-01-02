@@ -246,6 +246,7 @@ class OfflineStore {
     _syncing = true;
     try {
       final client = Supabase.instance.client;
+      if (client.auth.currentUser?.id != userId) return;
       final queue = await _readQueue(userId, familyId);
       var changed = false;
       for (final item in queue) {
