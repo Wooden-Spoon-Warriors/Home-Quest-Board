@@ -770,7 +770,7 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   Widget heirloomsView() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    for (final r in rows) ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    for (final r in rows) Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       card(
         r['name'].toString(),
         [
@@ -837,7 +837,7 @@ class _SectionPageState extends State<SectionPage> {
           ]);
         },
       ),
-    ])),
+    ]),
     if (rows.isEmpty) const ParchmentPanel(child: Text('Add a profile to begin.', style: TextStyle(color: ink))),
   ]);
 
