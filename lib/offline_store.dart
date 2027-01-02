@@ -86,6 +86,14 @@ class OfflineStore {
       (await _readQueue(userId, familyId))
           .where((item) => item['status'] != 'synced').length;
 
+  Future<Map<String, int>> queueSummary(String userId, String familyId) async {
+    final queue = await _readQueue(userId, familyId);
+    return {
+      'pending': queue.where((item) => item['status'] == 'pending').length,
+      'conflicts': queue.where((item) => item['status'] == 'conflict').length,
+    };
+  }
+
   Future<void> queueMutation({
     required String userId,
     required String familyId,
