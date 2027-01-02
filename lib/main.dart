@@ -92,6 +92,7 @@ class _FamilyGateState extends State<FamilyGate> {
         await OfflineStore.instance.saveFamilyId(user.id, familyId);
         await OfflineStore.instance.saveRows(user.id, familyId, 'family_members',
             List<Map<String, dynamic>>.from(rows));
+        OfflineStore.instance.startAutomaticSync(user.id, familyId);
       }
       return List<Map<String, dynamic>>.from(rows);
     } catch (e) {
@@ -99,7 +100,10 @@ class _FamilyGateState extends State<FamilyGate> {
       final id = await OfflineStore.instance.readFamilyId(user.id);
       if (id == null) rethrow;
       final cached = await OfflineStore.instance.readRows(user.id, id, 'family_members');
-      if (cached != null && cached.isNotEmpty) return cached;
+      if (cached != null && cached.isNotEmpty) {
+        OfflineStore.instance.startAutomaticSync(user.id, id);
+        return cached;
+      }
       return [{'family_id': id, 'display_name': 'Family member', 'role': 'offline'}];
     }
   }

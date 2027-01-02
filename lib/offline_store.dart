@@ -354,6 +354,7 @@ class OfflineStore {
   }
 
   Timer? _syncTimer;
+  Timer? _googleSyncTimer;
   String? _timerUserId;
   String? _timerFamilyId;
 
@@ -365,12 +366,30 @@ class OfflineStore {
     _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       syncPending(userId, familyId);
     });
+    _googleSyncTimer?.cancel();
+    _syncGoogleCalendar(userId);
+    _googleSyncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      _syncGoogleCalendar(userId);
+    });
     syncPending(userId, familyId);
+  }
+
+  Future<void> _syncGoogleCalendar(String userId) async {
+    final client = Supabase.instance.client;
+    if (client.auth.currentUser?.id != userId) return;
+    try {
+      await client.functions.invoke('google-calendar-sync', body: {'action': 'sync'});
+    } catch (_) {
+      // The Chronicle and its offline outbox remain usable if Google is offline.
+      // The settings page reports actionable sync errors when opened.
+    }
   }
 
   void stopAutomaticSync() {
     _syncTimer?.cancel();
     _syncTimer = null;
+    _googleSyncTimer?.cancel();
+    _googleSyncTimer = null;
     _timerUserId = null;
     _timerFamilyId = null;
   }

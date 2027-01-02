@@ -82,6 +82,29 @@ class _ChroniclePageState extends State<ChroniclePage> {
     } catch (e) { if (mounted) setState(() { error = e.toString(); loading = false; }); }
   }
 
+  Future<void> _refreshAll() async {
+    try {
+      final response = await client.functions.invoke(
+        'google-calendar-sync', body: {'action': 'sync'});
+      final data = Map<String, dynamic>.from(response.data as Map);
+      final results = (data['results'] as List? ?? []).cast<Map>();
+      if (results.isNotEmpty) {
+        final result = Map<String, dynamic>.from(results.first);
+        if (result['error'] != null) {
+          final syncError = result['error'];
+          _message('Google Calendar sync failed: $syncError');
+        } else if (result['skipped'] == true) {
+          _message(result['reason']?.toString() ?? 'Google Calendar sync skipped.');
+        } else if ((result['conflicts'] ?? 0) > 0) {
+          _message('Sync complete. ${result['conflicts']} event conflict(s) need review in Google Calendar settings.');
+        }
+      }
+    } catch (e) {
+      _message('Google Calendar sync could not complete: $e');
+    }
+    await load();
+  }
+
   bool _onDay(Map<String, dynamic> e, DateTime d) {
     final s = _start(e);
     final end = _end(e) ?? s;
@@ -386,7 +409,7 @@ class _ChroniclePageState extends State<ChroniclePage> {
     final visible = dayEvents;
     return Scaffold(
       appBar: AppBar(backgroundColor: timber, foregroundColor: paper, title: const Text('The Chronicle'), actions: [
-        IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
+        IconButton(onPressed: loading ? null : _refreshAll, icon: const Icon(Icons.refresh), tooltip: 'Refresh Chronicle and Google Calendar'),
         IconButton(onPressed: () async {
           final picked = await _pickDate(selectedDay);
           if (picked != null) setState(() => selectedDay = _day(picked));
