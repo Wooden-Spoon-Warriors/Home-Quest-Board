@@ -797,7 +797,7 @@ class _SectionPageState extends State<SectionPage> {
                 event['starts_at']?.toString().substring(0, 10) ?? '',
                 event['category']?.toString() ?? '',
               ].where((part) => part.isNotEmpty).join(' • '),
-              [event['location'], event['notes']].where((part) => part != null && part.toString().isNotEmpty).join('\\n'),
+              [event['location'], event['notes']].where((part) => part != null && part.toString().isNotEmpty).join('\n'),
               () => saveEvent(event),
               () => remove('family_events', event, event['title'].toString()),
             ),
