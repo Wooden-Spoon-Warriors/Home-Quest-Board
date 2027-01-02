@@ -74,24 +74,86 @@ class _SectionPageState extends State<SectionPage> {
     channel = next.subscribe();
   }
 
+  bool _isDateField(String field) => field.toLowerCase().contains('date');
+
+  String _displayDate(DateTime? date) {
+    if (date == null) return 'Choose date';
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return date.day.toString().padLeft(2, '0') + ' ' + months[date.month - 1] + ' ' + date.year.toString();
+  }
+
+  Future<DateTime?> _chooseFormDate(DateTime initial) => showDatePicker(
+    context: context,
+    initialDate: initial,
+    firstDate: DateTime(1900),
+    lastDate: DateTime(2100),
+    builder: (context, child) => Theme(
+      data: Theme.of(context).copyWith(
+        colorScheme: const ColorScheme.light(primary: forest, onPrimary: paper, surface: paper, onSurface: ink),
+      ),
+      child: child!,
+    ),
+  );
+
   Future<Map<String, String>?> form(String title, List<String> fields, [Map<String, String> initial = const {}]) async {
     final controllers = {for (final f in fields) f: TextEditingController(text: initial[f] ?? '')};
-    final result = await showDialog<Map<String, String>>(context: context, builder: (d) => AlertDialog(
-      backgroundColor: paper,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero, side: BorderSide(color: brass, width: 2)),
-      title: Text(title, style: const TextStyle(color: ink, fontWeight: FontWeight.bold)),
-      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (final f in fields) Padding(padding: const EdgeInsets.only(bottom: 9), child: TextField(
-          controller: controllers[f], maxLines: f == 'Notes' ? 3 : 1,
-          decoration: InputDecoration(labelText: f))),
-      ])),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(d), child: const Text('CANCEL')),
-        ElevatedButton(style: guildButtonStyle, onPressed: () {
-          final values = {for (final f in fields) f: controllers[f]!.text.trim()};
-          if (values[fields.first]!.isNotEmpty) Navigator.pop(d, values);
-        }, child: const Text('SAVE')),
-      ],
+    final dates = <String, DateTime?>{
+      for (final f in fields)
+        if (_isDateField(f)) f: DateTime.tryParse(initial[f] ?? '') ?? (f == 'Date' ? DateTime.now() : null),
+    };
+    final result = await showDialog<Map<String, String>>(context: context, builder: (d) => StatefulBuilder(
+      builder: (d, refresh) => AlertDialog(
+        backgroundColor: paper,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero, side: BorderSide(color: brass, width: 2)),
+        title: Text(title, style: const TextStyle(color: ink, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final f in fields) Padding(
+            padding: const EdgeInsets.only(bottom: 9),
+            child: _isDateField(f)
+              ? InkWell(
+                  onTap: () async {
+                    final picked = await _chooseFormDate(dates[f] ?? DateTime.now());
+                    if (picked != null) refresh(() => dates[f] = DateTime(picked.year, picked.month, picked.day));
+                  },
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: f.replaceAll(RegExp(r'\s*\([^)]*\)'), ''),
+                      suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (dates[f] != null) IconButton(
+                          tooltip: 'Clear date',
+                          icon: const Icon(Icons.clear, color: timber),
+                          onPressed: () => refresh(() => dates[f] = null),
+                        ),
+                        const Icon(Icons.calendar_month, color: forest),
+                        const SizedBox(width: 12),
+                      ]),
+                    ),
+                    child: Text(_displayDate(dates[f]), style: const TextStyle(color: ink)),
+                  ),
+                )
+              : TextField(
+                  controller: controllers[f],
+                  maxLines: f == 'Notes' ? 3 : 1,
+                  decoration: InputDecoration(labelText: f),
+                ),
+          ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('CANCEL')),
+          ElevatedButton(style: guildButtonStyle, onPressed: () {
+            final values = <String, String>{};
+            for (final f in fields) {
+              if (_isDateField(f)) {
+                final date = dates[f];
+                values[f] = date == null ? '' : date.toIso8601String().substring(0, 10);
+              } else {
+                values[f] = controllers[f]!.text.trim();
+              }
+            }
+            if (values[fields.first]!.isNotEmpty) Navigator.pop(d, values);
+          }, child: const Text('SAVE')),
+        ],
+      ),
     ));
     for (final c in controllers.values) { c.dispose(); }
     return result;
@@ -115,10 +177,10 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   Future<void> saveEvent([Map<String, dynamic>? row]) async {
-    final fields = ['Title', 'Date (YYYY-MM-DD)', 'Person', 'Category', 'Location', 'Notes'];
+    final fields = ['Title', 'Date', 'Person', 'Category', 'Location', 'Notes'];
     final initial = {
       'Title': row?['title']?.toString() ?? '',
-      'Date (YYYY-MM-DD)': row?['starts_at']?.toString().substring(0, 10) ?? '',
+      'Date': row?['starts_at']?.toString().substring(0, 10) ?? '',
       'Person': row?['person']?.toString() ?? 'Everyone',
       'Category': row?['category']?.toString() ?? 'other',
       'Location': row?['location']?.toString() ?? '',
@@ -127,7 +189,7 @@ class _SectionPageState extends State<SectionPage> {
     final v = await form(row == null ? 'Add family event' : 'Edit family event', fields, initial);
     if (v == null) return;
     try {
-      final date = DateTime.parse(v['Date (YYYY-MM-DD)']!);
+      final date = DateTime.parse(v['Date']!);
       final data = {
         'family_id': familyId, 'title': v['Title'],
         'starts_at': DateTime(date.year, date.month, date.day).toIso8601String(),
@@ -142,12 +204,12 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   Future<void> saveMeal([Map<String, dynamic>? row]) async {
-    const fields = ['Meal', 'Date (YYYY-MM-DD)', 'Notes'];
-    final initial = {'Meal': row?['meal_name']?.toString() ?? '', 'Date (YYYY-MM-DD)': row?['meal_date']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
+    const fields = ['Meal', 'Date', 'Notes'];
+    final initial = {'Meal': row?['meal_name']?.toString() ?? '', 'Date': row?['meal_date']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
     final v = await form(row == null ? 'Plan a meal' : 'Edit meal', fields, initial);
     if (v == null) return;
     try {
-      final date = DateTime.parse(v['Date (YYYY-MM-DD)']!);
+      final date = DateTime.parse(v['Date']!);
       final data = {'family_id': familyId, 'meal_name': v['Meal'], 'meal_date': date.toIso8601String().substring(0, 10), 'notes': v['Notes'], 'created_by': client.auth.currentUser!.id};
       if (row == null) await client.from('meal_plans').insert(data);
       else { data.remove('created_by'); await client.from('meal_plans').update(data).eq('id', row['id']); }
@@ -156,12 +218,12 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   Future<void> saveChild([Map<String, dynamic>? row]) async {
-    const fields = ['Name', 'Date of birth (YYYY-MM-DD)', 'Notes'];
-    final initial = {'Name': row?['name']?.toString() ?? '', 'Date of birth (YYYY-MM-DD)': row?['date_of_birth']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
+    const fields = ['Name', 'Date of birth', 'Notes'];
+    final initial = {'Name': row?['name']?.toString() ?? '', 'Date of birth': row?['date_of_birth']?.toString() ?? '', 'Notes': row?['notes']?.toString() ?? ''};
     final v = await form(row == null ? 'Add child profile' : 'Edit child profile', fields, initial);
     if (v == null) return;
     try {
-      final dob = v['Date of birth (YYYY-MM-DD)']!;
+      final dob = v['Date of birth']!;
       final data = {'family_id': familyId, 'name': v['Name'], 'date_of_birth': dob.isEmpty ? null : DateTime.parse(dob).toIso8601String().substring(0, 10), 'notes': v['Notes']};
       if (row == null) await client.from('child_profiles').insert(data);
       else await client.from('child_profiles').update(data).eq('id', row['id']);
@@ -170,12 +232,12 @@ class _SectionPageState extends State<SectionPage> {
   }
 
   Future<void> saveAdventure([Map<String, dynamic>? row]) async {
-    const fields = ['Title', 'Type (idea, day out, holiday, birthday)', 'Start date (YYYY-MM-DD)', 'End date (YYYY-MM-DD)', 'Location', 'Estimated cost (£)', 'Booking link', 'Notes'];
+    const fields = ['Title', 'Type (idea, day out, holiday, birthday)', 'Start date', 'End date', 'Location', 'Estimated cost (£)', 'Booking link', 'Notes'];
     final initial = {
       'Title': row?['title']?.toString() ?? '',
       'Type (idea, day out, holiday, birthday)': row?['adventure_type']?.toString() ?? 'idea',
-      'Start date (YYYY-MM-DD)': row?['starts_on']?.toString() ?? '',
-      'End date (YYYY-MM-DD)': row?['ends_on']?.toString() ?? '',
+      'Start date': row?['starts_on']?.toString() ?? '',
+      'End date': row?['ends_on']?.toString() ?? '',
       'Location': row?['location']?.toString() ?? '',
       'Estimated cost (£)': row?['estimated_cost']?.toString() ?? '',
       'Booking link': row?['booking_url']?.toString() ?? '',
