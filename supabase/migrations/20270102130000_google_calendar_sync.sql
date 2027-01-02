@@ -132,6 +132,11 @@ begin
        and new.google_synced_at is distinct from old.google_synced_at then
       new.google_synced_at = new.updated_at;
     end if;
+  elsif new.google_synced_at is not null
+        and new.google_synced_at is distinct from old.google_synced_at then
+    -- For metadata-only sync writes, anchor the marker to the database's
+    -- existing content timestamp rather than an Edge Function server clock.
+    new.google_synced_at = old.updated_at;
   end if;
   return new;
 end;
