@@ -50,11 +50,11 @@ The calendar ID is displayed in Family Guild settings. Do not share it publicly.
 
 ## Automatic synchronisation while the app is open
 
-The app checks Google Calendar every five minutes while The Chronicle is active. The **Sync Calendar Now** button provides a manual trigger.
+The app checks Google Calendar every five minutes while the authenticated app session is running. The timer is stopped on sign-out. Android may suspend the app in the background, so this timer is not a guaranteed background schedule. The **Sync Calendar Now** button provides a manual trigger. The app now records the last successful Google sync and displays the most recent error in Google Calendar settings.
 
 ## Automatic synchronisation while the app is closed
 
-Supabase Cron and Vault can invoke the Edge Function every five minutes. Ensure the `pg_cron`, `pg_net`, and Vault extensions are enabled under Database → Extensions. In Supabase Dashboard → SQL Editor, run the following after replacing the two placeholders with your project's service-role key and the exact cron secret saved in Edge Function Secrets:
+This is not enabled merely by merging the app code. It requires the Supabase Cron, pg_net, and Vault extensions and the one-time Vault/cron setup below. Until those steps are completed, Google Calendar sync while the app is closed is not guaranteed. Supabase Cron and Vault can invoke the Edge Function every five minutes. Ensure the `pg_cron`, `pg_net`, and Vault extensions are enabled under Database → Extensions. In Supabase Dashboard → SQL Editor, run the following after replacing the two placeholders with your project's service-role key and the exact cron secret saved in Edge Function Secrets:
 
 ```sql
 select vault.create_secret(
@@ -111,7 +111,7 @@ The cron caller's service-role key and cron secret are stored in Vault, not in t
 - The sync uses Google event IDs and etags to track edits.
 - Simultaneous edits are held as conflicts. Choose **Keep Family Guild** or **Keep Google** in Google Calendar settings; neither version is silently overwritten.
 - Deletions from Family Guild are queued server-side and replayed to Google.
-- The app's existing offline event queue remains in place. Google sync resumes when the app is online or the scheduled job runs.
+- The app's existing offline event queue remains in place and replays while the app is running and connected. Android app-closed offline outbox replay is not currently implemented: it requires a secure background authentication design, not just a periodic timer. Google sync resumes when the app is online or the scheduled server job runs.
 - Local Android reminders remain managed by Family Guild. Google Calendar reminders are also written for synced events.
 - Google recurring events are imported as individual occurrences because the Family Guild event model does not currently support recurrence rules. You can edit or delete a single occurrence from Family Guild; manage the full repeating series in Google Calendar.\n- Personal busy/free checks are not part of this stage; they remain a separate later feature.
 
