@@ -204,7 +204,8 @@ class _SectionPageState extends State<SectionPage> {
           List<Map<String, dynamic>>.from(result));
       await store.saveRows(user.id, family, table, rows);
       return rows.where((row) => row[filterField]?.toString() == filterValue).toList();
-    } catch (_) {
+    } catch (e) {
+      if (!store.isNetworkFailure(e)) rethrow;
       final cached = await store.readRows(user.id, family, table);
       if (cached == null) return [];
       final rows = await store.overlayPending(user.id, family, table, cached);
