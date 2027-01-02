@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'offline_store.dart';
-import 'main.dart' show ParchmentPanel, ink, timber, brass, forest;
+import 'main.dart' show ParchmentPanel, ink, timber, brass, forest, paper, parchment;
 
 class GuildHallDashboard extends StatefulWidget {
   final VoidCallback onOpenChronicle;
