@@ -394,7 +394,7 @@ class _SectionPageState extends State<SectionPage> {
         mealData.remove('created_by');
         await mutateOfflineAware('meal_plans', 'update', data: mealData, base: row);
       }
-      await refreshGeneratedShopping(mealId, selectedRecipeId);
+      await refreshGeneratedShopping(mealId, selectedRecipeId!);
       await load();
     } catch (e) {
       message('Could not save dinner: $e');
