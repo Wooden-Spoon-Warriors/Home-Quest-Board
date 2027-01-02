@@ -201,6 +201,9 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
         'xp_reward':int.parse(v['XP reward']!.isEmpty?'0':v['XP reward']!),
         'gold_destination':'personal','created_by':currentUser,
       };
+      final gold=(data['gold_reward'] as int),xp=(data['xp_reward'] as int);
+      if((data['title'] as String).trim().isEmpty)throw const FormatException('Enter a quest title.');
+      if(gold<0||xp<0)throw const FormatException('Gold and XP cannot be negative.');
       try{await client.from('quests').insert(data);}
       catch(e){
         if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
@@ -210,6 +213,39 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
       }
       await load();
     }catch(e){message('Could not create quest: '+e.toString());}
+  }
+  Future<void> editQuest(Map<String,dynamic> q)async{
+    if(!isParent||familyId==null)return;
+    final options=members.map((m)=>m['display_name'].toString()+' | '+m['user_id'].toString()).toList();
+    final assigned=q['assigned_to']?.toString();
+    final selected=options.firstWhere((v)=>v.endsWith(assigned??''),
+      orElse:()=>options.isEmpty?'':options.first);
+    final due=q['due_at']==null?'':q['due_at'].toString().substring(0,10);
+    final v=await form('Edit quest',['Quest title','Description','Due date','Gold reward','XP reward','Assignee'],
+      initial:{'Quest title':q['title']?.toString()??'','Description':q['description']?.toString()??'',
+        'Due date':due,'Gold reward':q['gold_reward'].toString(),'XP reward':q['xp_reward'].toString()},
+      choice:'Assignee',options:options,selected:selected);
+    if(v==null)return;
+    try{
+      final gold=int.parse(v['Gold reward']!.isEmpty?'0':v['Gold reward']!);
+      final xp=int.parse(v['XP reward']!.isEmpty?'0':v['XP reward']!);
+      if(gold<0||xp<0)throw const FormatException('Gold and XP cannot be negative.');
+      final assignee=v['Assignee']!.split(' | ').last;
+      final dueDate=v['Due date']!;
+      final patch=<String,dynamic>{
+        'title':v['Quest title'],'description':v['Description'],'assigned_to':assignee,
+        'due_at':dueDate.isEmpty?null:DateTime.parse(dueDate).toIso8601String(),
+        'gold_reward':gold,'xp_reward':xp,
+      };
+      try{await client.from('quests').update(patch).eq('id',q['id']);}
+      catch(e){
+        if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
+        await OfflineStore.instance.queueMutation(userId:currentUser,familyId:familyId!,
+          table:'quests',operation:'update',id:q['id'].toString(),data:patch,base:q);
+        message('Quest changes saved on this device. They will sync when online.');
+      }
+      await load();
+    }catch(e){message('Could not update quest: '+e.toString());}
   }
   Future<void> completeQuest(Map<String,dynamic> q)async{
     try{await client.rpc('complete_quest',params:{'quest_id_input':q['id']});await load();message('Quest completed. Rewards added.');}
@@ -291,10 +327,23 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
       if((q['description']??'').toString().isNotEmpty)Text(q['description'].toString(),style:const TextStyle(color:ink)),
       const SizedBox(height:6),Text('Assigned to '+memberName(q['assigned_to']?.toString())+' • Due: '+due,style:const TextStyle(color:timber,fontSize:12,fontWeight:FontWeight.bold)),
       Text(q['gold_reward'].toString()+' gold • '+q['xp_reward'].toString()+' XP',style:const TextStyle(color:ink)),
-      if(status=='open')Wrap(spacing:8,children:[
-        ElevatedButton(style:guildButtonStyle,onPressed:()=>completeQuest(q),child:const Text('COMPLETE')),
-        if(isParent)TextButton(onPressed:()=>cancelQuest(q),child:const Text('CANCEL QUEST',style:TextStyle(color:timber))),
-      ]),
+      if(status=='open')...[
+        Builder(builder:(context){
+          final dueDate=q['due_at']==null?null:DateTime.tryParse(q['due_at'].toString())?.toLocal();
+          final today=DateTime.now();
+          final start=DateTime(today.year,today.month,today.day);
+          final overdue=dueDate!=null&&DateTime(dueDate.year,dueDate.month,dueDate.day).isBefore(start);
+          final dueToday=dueDate!=null&&!overdue&&dueDate.year==start.year&&dueDate.month==start.month&&dueDate.day==start.day;
+          return Padding(padding:const EdgeInsets.only(top:4,bottom:4),child:Text(
+            overdue?'OVERDUE':dueToday?'DUE TODAY':'OPEN',
+            style:TextStyle(color:overdue?Colors.red.shade900:dueToday?brass:forest,fontWeight:FontWeight.bold,fontSize:11)));
+        }),
+        Wrap(spacing:8,children:[
+          ElevatedButton(style:guildButtonStyle,onPressed:()=>completeQuest(q),child:const Text('COMPLETE')),
+          if(isParent)TextButton(onPressed:()=>editQuest(q),child:const Text('EDIT',style:TextStyle(color:forest))),
+          if(isParent)TextButton(onPressed:()=>cancelQuest(q),child:const Text('CANCEL QUEST',style:TextStyle(color:timber))),
+        ]),
+      ],
     ])));
   }
 
