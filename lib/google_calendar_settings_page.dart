@@ -134,7 +134,7 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         SizedBox(height: 6),
         Text('• Read, create, edit and delete calendar events.\n• Check calendar availability for shared planning.', style: TextStyle(color: ink)),
         SizedBox(height: 8),
-        Text('Each parent connects their own Google account on their own Family Guild login. The server verifies the Google account email directly with Google. Your family sees availability only for personal calendars; private event details are not part of the availability view.', style: TextStyle(color: ink, fontSize: 12)),
+        Text('Each parent connects their own Google account on their own Family Guild login. The server verifies the Google account email directly with Google. This connection does not currently share event details or availability with other family members.', style: TextStyle(color: ink, fontSize: 12)),
       ])),
     ])),
   );
