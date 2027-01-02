@@ -51,10 +51,12 @@ class _ChroniclePageState extends State<ChroniclePage> {
         final member = await client.from('family_members').select('family_id').eq('user_id', user.id).single();
         id = member['family_id'].toString();
         await store.saveFamilyId(user.id, id);
-      } catch (_) {
+      } catch (e) {
+        if (!store.isNetworkFailure(e)) rethrow;
         id = await store.readFamilyId(user.id);
         if (id == null) rethrow;
       }
+      store.startAutomaticSync(user.id, id);
       await store.syncPending(user.id, id);
       List<Map<String, dynamic>> loaded;
       try {
@@ -62,7 +64,8 @@ class _ChroniclePageState extends State<ChroniclePage> {
         loaded = await store.overlayPending(user.id, id, 'family_events',
             List<Map<String, dynamic>>.from(result));
         await store.saveRows(user.id, id, 'family_events', loaded);
-      } catch (_) {
+      } catch (e) {
+        if (!store.isNetworkFailure(e)) rethrow;
         loaded = await store.readRows(user.id, id, 'family_events') ?? [];
         if (loaded.isEmpty && await store.lastSavedAt(user.id, id, 'family_events') == null) rethrow;
       }
