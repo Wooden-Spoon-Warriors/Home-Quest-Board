@@ -103,22 +103,43 @@ comment on table public.google_calendar_sync_conflicts is
 
 
 
--- The existing family_events table has no updated_at trigger. Sync conflict
--- detection relies on this timestamp reflecting local edits.
+-- Track actual event-content edits separately from sync metadata writes.
+-- A sync-applied content change advances updated_at and google_synced_at together;
+-- a family edit advances only updated_at, so even sub-second edits are detected.
 create or replace function public.set_family_event_updated_at()
 returns trigger
 language plpgsql
 set search_path = ''
 as $set_updated_at$
 begin
-  new.updated_at = now();
+  if tg_op = 'INSERT' then
+    new.updated_at = now();
+    if new.google_synced_at is not null then
+      new.google_synced_at = new.updated_at;
+    end if;
+    return new;
+  end if;
+
+  if row(
+    new.title, new.starts_at, new.ends_at, new.all_day, new.person,
+    new.category, new.location, new.notes, new.reminder_minutes
+  ) is distinct from row(
+    old.title, old.starts_at, old.ends_at, old.all_day, old.person,
+    old.category, old.location, old.notes, old.reminder_minutes
+  ) then
+    new.updated_at = now();
+    if new.google_synced_at is not null
+       and new.google_synced_at is distinct from old.google_synced_at then
+      new.google_synced_at = new.updated_at;
+    end if;
+  end if;
   return new;
 end;
 $set_updated_at$;
 
 drop trigger if exists family_events_set_updated_at on public.family_events;
 create trigger family_events_set_updated_at
-  before update on public.family_events
+  before insert or update on public.family_events
   for each row execute function public.set_family_event_updated_at();
 
 -- Atomic family-level sync lease prevents overlapping cron/app sync requests.
