@@ -117,7 +117,7 @@ class _FamilyGateState extends State<FamilyGate> {
       if (snapshot.hasError) return MessagePage(
         title: 'THE GUILD GATE IS CLOSED',
         message: 'Family database error: ' + snapshot.error.toString(),
-        actionText: 'Sign out', onAction: () => Supabase.instance.client.auth.signOut());
+        actionText: 'Sign out', onAction: () async { OfflineStore.instance.stopAutomaticSync(); await Supabase.instance.client.auth.signOut(); });
       if (snapshot.data == null || snapshot.data!.isEmpty) {
         return FamilySetupPage(onFamilyReady: () => setState(_load));
       }
@@ -374,7 +374,7 @@ class _FamilySetupPageState extends State<FamilySetupPage> {
         child: Text(_joining ? 'Create a new family instead' : 'I already have an invite code',
           style: const TextStyle(color: forest))),
       Align(alignment: Alignment.centerRight, child: TextButton(
-        onPressed: () => Supabase.instance.client.auth.signOut(),
+        onPressed: () async { OfflineStore.instance.stopAutomaticSync(); await Supabase.instance.client.auth.signOut(); },
         child: const Text('Sign out', style: TextStyle(color: timber)))),
     ])),
   ))));
