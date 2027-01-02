@@ -65,11 +65,11 @@ grant all on table public.google_calendar_event_tombstones to service_role;
 grant all on table public.google_calendar_sync_conflicts to service_role;
 grant usage, select on sequence public.google_calendar_event_tombstones_id_seq to service_role;
 
-create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;
-grant usage on schema private to postgres, service_role;
+create schema if not exists family_guild_private;
+revoke all on schema family_guild_private from public, anon, authenticated, service_role;
+grant usage on schema family_guild_private to postgres;
 
-create or replace function private.capture_family_event_google_tombstone()
+create or replace function family_guild_private.capture_family_event_google_tombstone()
 returns trigger
 language plpgsql
 security definer
@@ -85,12 +85,12 @@ begin
 end;
 $$;
 
-revoke all on function private.capture_family_event_google_tombstone() from public, anon, authenticated;
+revoke all on function family_guild_private.capture_family_event_google_tombstone() from public, anon, authenticated;
 
 drop trigger if exists family_events_google_tombstone on public.family_events;
 create trigger family_events_google_tombstone
   before delete on public.family_events
-  for each row execute function private.capture_family_event_google_tombstone();
+  for each row execute function family_guild_private.capture_family_event_google_tombstone();
 
 comment on table public.family_google_calendar_state is
   'Server-only canonical shared Google Calendar ID and incremental sync cursor per family.';
