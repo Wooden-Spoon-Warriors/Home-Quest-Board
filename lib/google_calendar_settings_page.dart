@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'guild_notifications.dart';
+import 'offline_store.dart';
 import 'main.dart' show GuildBackdrop, ParchmentPanel, TimberPlaque, timber, paper, ink, brass, forest, guildButtonStyle;
 
 const _calendarScopes = <String>[
@@ -53,12 +55,28 @@ class GoogleCalendarSettingsPage extends StatefulWidget {
 class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage> {
   bool _loading = true, _busy = false, _syncing = false, _connected = false;
   String? _email, _error, _syncMessage, _calendarId;
+  bool _notificationsEnabled = true;
+  Map<String, dynamic> _syncStatus = {};
   List<Map<String, dynamic>> _conflicts = [];
 
   @override
   void initState() {
     super.initState();
     _loadStatus();
+    _loadReliabilityStatus();
+  }
+
+  Future<void> _loadReliabilityStatus() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+    final enabled = await GuildNotifications.instance.notificationsEnabled;
+    final status = await OfflineStore.instance.readSyncStatus(user.id);
+    if (mounted) setState(() { _notificationsEnabled = enabled; _syncStatus = status; });
+  }
+
+  Future<void> _enableNotifications() async {
+    final enabled = await GuildNotifications.instance.requestPermission();
+    if (mounted) setState(() => _notificationsEnabled = enabled);
   }
 
   Future<void> _loadStatus() async {
@@ -259,6 +277,18 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         ],
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10),
           child: Text(_error!, style: const TextStyle(color: Color(0xFF8B1E16), fontSize: 12))),
+      ])),
+      const SizedBox(height: 12),
+      ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('REMINDERS & SYNC HEALTH', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        Text(_notificationsEnabled ? 'Android notifications are enabled.' : 'Android notifications are disabled. Event reminders cannot appear until permission is enabled.', style: const TextStyle(color: ink)),
+        if (!_notificationsEnabled) Align(alignment: Alignment.centerLeft, child: ElevatedButton(style: guildButtonStyle, onPressed: _enableNotifications, child: const Text('ENABLE NOTIFICATIONS'))),
+        const SizedBox(height: 8),
+        Text('Last successful Google sync: ${_syncStatus['google_last_success_at'] ?? 'Not recorded'}', style: const TextStyle(color: ink, fontSize: 12)),
+        if (_syncStatus['google_error'] != null) Text('Last sync error: ${_syncStatus['google_error']}', style: const TextStyle(color: Color(0xFF8B1E16), fontSize: 12)),
+        const SizedBox(height: 6),
+        const Text('Automatic app sync runs while the app is open. Google Calendar server scheduling must be enabled separately in Supabase for sync while the app is closed.', style: TextStyle(color: ink, fontSize: 12)),
       ])),
       const SizedBox(height: 12),
       ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
