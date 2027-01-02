@@ -6,6 +6,7 @@ import 'main.dart' show GuildBackdrop, ParchmentPanel, TimberPlaque, timber, pap
 const _calendarScopes = <String>[
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/calendar.freebusy',
+  'https://www.googleapis.com/auth/userinfo.email',
 ];
 
 class GoogleCalendarSettingsPage extends StatefulWidget {
@@ -57,12 +58,11 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         body: {
           'action': 'connect',
           'server_auth_code': serverAuth.serverAuthCode,
-          'google_email': account.email,
         },
       );
       final data = Map<String, dynamic>.from(result.data as Map);
       if (data['connected'] != true) throw Exception(data['error'] ?? 'Google Calendar connection was not saved.');
-      if (mounted) setState(() { _connected = true; _email = account.email; });
+      if (mounted) setState(() { _connected = true; _email = data['google_email']?.toString(); });
     } catch (e) {
       if (mounted) setState(() => _error = 'Connection failed: $e');
     } finally {
@@ -134,7 +134,7 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         SizedBox(height: 6),
         Text('• Read, create, edit and delete calendar events.\n• Check calendar availability for shared planning.', style: TextStyle(color: ink)),
         SizedBox(height: 8),
-        Text('Each parent connects their own Google account on their own Family Guild login. Your family sees availability only for personal calendars; private event details are not part of the availability view.', style: TextStyle(color: ink, fontSize: 12)),
+        Text('Each parent connects their own Google account on their own Family Guild login. The server verifies the Google account email directly with Google. Your family sees availability only for personal calendars; private event details are not part of the availability view.', style: TextStyle(color: ink, fontSize: 12)),
       ])),
     ])),
   );
