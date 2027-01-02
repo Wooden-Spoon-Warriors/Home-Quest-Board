@@ -140,6 +140,14 @@ Deno.serve(async (req: Request) => {
 
     const accessToken = String(tokens.access_token ?? "");
     if (!accessToken) return json({ error: "Google did not return an access token." }, 400);
+    const scopeResponse = await fetch("https://oauth2.googleapis.com/tokeninfo?access_token=" + encodeURIComponent(accessToken));
+    const scopeInfo = await scopeResponse.json();
+    const grantedScopes = String(scopeInfo.scope ?? tokens.scope ?? "").split(/\\s+/);
+    if (!scopeResponse.ok || !grantedScopes.includes("https://www.googleapis.com/auth/calendar.app.created")) {
+      return json({
+        error: "Google has not granted permission to create the dedicated Family Guild calendar. Remove The Family Guild from your Google Account third-party access, then reconnect and approve the expanded Calendar permission.",
+      }, 403);
+    }
     const googleEmail = await getVerifiedGoogleEmail(accessToken);
 
     const refreshToken = tokens.refresh_token as string | undefined;
