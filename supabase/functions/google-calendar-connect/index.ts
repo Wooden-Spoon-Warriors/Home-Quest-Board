@@ -46,7 +46,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const authHeader = req.headers.get("Authorization") ?? "";
-    const jwt = authHeader.replace(/^Bearer\\s+/i, "");
+    const jwt = authHeader.replace(/^Bearer\s+/i, "");
     if (!jwt) return json({ error: "Sign in to The Family Guild first." }, 401);
 
     const url = Deno.env.get("SUPABASE_URL")!;
