@@ -8,7 +8,6 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'main.dart';
 
 class AppUpdateChecker extends StatefulWidget {
   final Widget child;
@@ -28,6 +27,21 @@ class _AppUpdateCheckerState extends State<AppUpdateChecker> {
   @override
   Widget build(BuildContext context) => widget.child;
 }
+
+const _updateParchment = Color(0xFFE8D4AA);
+const _updatePaper = Color(0xFFF2E4C3);
+const _updateInk = Color(0xFF392719);
+const _updateTimber = Color(0xFF654329);
+const _updateBrass = Color(0xFFB18A4E);
+const _updateForest = Color(0xFF34452F);
+const _updateButtonStyle = ButtonStyle(
+  backgroundColor: WidgetStatePropertyAll(_updateForest),
+  foregroundColor: WidgetStatePropertyAll(_updatePaper),
+  shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+    borderRadius: BorderRadius.zero,
+    side: BorderSide(color: _updateBrass),
+  )),
+);
 
 class AppUpdateService {
   static const _releaseApi = 'https://api.github.com/repos/Wooden-Spoon-Warriors/Home-Quest-Board/releases/latest';
@@ -71,12 +85,12 @@ class AppUpdateService {
     await showDialog<void>(
       context: context, barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: parchment,
-        title: const Text('A GUILD UPDATE IS AVAILABLE', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
+        backgroundColor: _updateParchment,
+        title: const Text('A GUILD UPDATE IS AVAILABLE', style: TextStyle(color: _updateInk, fontWeight: FontWeight.bold)),
         content: Text('Build $build is ready to install. Your family data and login will be kept.', style: const TextStyle(color: ink)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('LATER', style: TextStyle(color: timber))),
-          ElevatedButton(style: guildButtonStyle, onPressed: () async {
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('LATER', style: TextStyle(color: _updateTimber))),
+          ElevatedButton(style: _updateButtonStyle, onPressed: () async {
             Navigator.pop(dialogContext);
             await _downloadAndInstall(context, url);
           }, child: const Text('DOWNLOAD UPDATE')),
@@ -86,25 +100,60 @@ class AppUpdateService {
   }
 
   static Future<void> _downloadAndInstall(BuildContext context, String url) async {
-    showDialog<void>(context: context, barrierDismissible: false, builder: (_) => const AlertDialog(
-      backgroundColor: parchment, content: Row(children: [
-        CircularProgressIndicator(color: forest), SizedBox(width: 18),
-        Expanded(child: Text('Downloading the guild update…', style: TextStyle(color: ink))),
-      ])));
+    double progress = 0;
+    bool determinate = false;
+    final dialogState = <StateSetter>[];
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StatefulBuilder(builder: (dialogContext, setDialogState) {
+        if (dialogState.isEmpty) dialogState.add(setDialogState);
+        return AlertDialog(
+          backgroundColor: _updateParchment,
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(
+              value: determinate ? progress : null,
+              color: _updateForest,
+              backgroundColor: _updateBrass,
+            ),
+            const SizedBox(height: 14),
+            Text(determinate ? 'Downloading update… ${(progress * 100).round()}%' : 'Connecting to the guild…',
+                style: const TextStyle(color: _updateInk)),
+          ]),
+        );
+      }),
+    );
     try {
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(minutes: 3));
-      if (response.statusCode != 200 || response.bodyBytes.isEmpty) throw Exception('APK download failed (${response.statusCode}).');
+      final request = http.Request('GET', Uri.parse(url));
+      final streamed = await http.Client().send(request).timeout(const Duration(minutes: 3));
+      if (streamed.statusCode != 200) throw Exception('APK download failed (${streamed.statusCode}).');
+      final total = streamed.contentLength;
+      final bytes = <int>[];
+      await for (final chunk in streamed.stream) {
+        bytes.addAll(chunk);
+        if (total != null && total > 0 && context.mounted && dialogState.isNotEmpty) {
+          progress = bytes.length / total;
+          determinate = true;
+          dialogState.first(() {});
+        }
+      }
+      if (bytes.isEmpty) throw Exception('The downloaded APK was empty.');
       final directory = await getApplicationSupportDirectory();
       final apkFile = File('${directory.path}/family-guild-update.apk');
-      await apkFile.writeAsBytes(response.bodyBytes, flush: true);
+      await apkFile.writeAsBytes(bytes, flush: true);
       if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
       final result = await OpenFilex.open(apkFile.path, type: 'application/vnd.android.package-archive');
-      if (result.type != ResultType.done && context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Android could not open the installer: ${result.message}')));
+      if (result.type != ResultType.done && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Android could not open the installer: ${result.message}')),
+        );
+      }
     } catch (error) {
       if (context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Update download failed: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Update download failed: $error')),
+        );
       }
     }
   }
