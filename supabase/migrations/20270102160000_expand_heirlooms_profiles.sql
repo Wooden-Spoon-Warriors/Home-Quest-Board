@@ -30,7 +30,7 @@ create policy "members manage child profile entries"
     public.is_family_member(family_id)
     and exists (
       select 1 from public.child_profiles p
-      where p.id = child_profile_id and p.family_id = family_id
+      where p.id = child_profile_id and p.family_id = child_profile_entries.family_id
     )
   );
 
