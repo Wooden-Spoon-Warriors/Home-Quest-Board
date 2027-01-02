@@ -427,7 +427,7 @@ class _SectionPageState extends State<SectionPage> {
       ? Center(child: Padding(padding: const EdgeInsets.all(16), child: ParchmentPanel(child: Text(error!, style: const TextStyle(color: ink)))))
       : RefreshIndicator(color: forest, onRefresh: load, child: ListView(padding: const EdgeInsets.all(12), children: [
           TimberPlaque(child: Row(children: [Icon(widget.section.icon, color: brass, size: 28), const SizedBox(width: 10), Expanded(child: Text(widget.section.description, style: const TextStyle(color: paper)))])),
-          OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!),
+          OfflineSyncBanner(userId: client.auth.currentUser!.id, familyId: familyId!, onResolved: load),
           const SizedBox(height: 12),
           if (chronicle) chronicleView() else if (kitchen) kitchenView() else if (heirlooms) heirloomsView() else if (adventures) adventuresView() else comingSoon(),
           const SizedBox(height: 80),
