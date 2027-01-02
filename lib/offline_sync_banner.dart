@@ -87,6 +87,14 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
             const SizedBox(width: 8),
             Expanded(child: Text(text,
                 style: const TextStyle(color: Color(0xFF39291D), fontSize: 12))),
+            if (_pending > 0) TextButton(
+              onPressed: () async {
+                await OfflineStore.instance.syncPending(widget.userId, widget.familyId);
+                await widget.onResolved?.call();
+                await _refresh();
+              },
+              child: const Text('SYNC NOW'),
+            ),
           ]),
           for (final issue in _issues) Padding(
             padding: const EdgeInsets.only(top: 8),
