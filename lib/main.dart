@@ -3,18 +3,22 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'feature_pages.dart';
 import 'offline_store.dart';
+import 'google_calendar_settings_page.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
 const paper = Color(0xFFF2E4C3), ink = Color(0xFF392719), brass = Color(0xFFB18A4E);
 const forest = Color(0xFF34452F);
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+const googleWebClientId = '9008978608-ioggp9uthsh8ik93f8i9cjm7el5p8ruc.apps.googleusercontent.com';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
   }
+  await GoogleSignIn.instance.initialize(serverClientId: googleWebClientId);
   runApp(const FamilyGuildApp());
 }
 
@@ -518,6 +522,17 @@ class _GuildHallPageState extends State<GuildHallPage> {
             ),
           ),
         )),
+      ])),
+      const SizedBox(height: 12),
+      ParchmentPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('GOOGLE CALENDAR', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 17)),
+        const SizedBox(height: 5),
+        const Text('Connect Mum and Dad\'s Google Calendars to The Chronicle.', style: TextStyle(color: ink, fontSize: 12)),
+        const SizedBox(height: 9),
+        ElevatedButton.icon(
+          style: guildButtonStyle,
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GoogleCalendarSettingsPage())),
+          icon: const Icon(Icons.calendar_month), label: const Text('MANAGE GOOGLE CALENDAR CONNECTIONS')),
       ])),
       const SizedBox(height: 12),
       Center(child: TextButton.icon(

@@ -21,6 +21,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+      - name: Set up Deno for Edge Function validation
+        uses: denoland/setup-deno@v2
+      - name: Type-check Google Calendar Edge Function
+        run: deno check supabase/functions/google-calendar-connect/index.ts
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
