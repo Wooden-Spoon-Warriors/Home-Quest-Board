@@ -5,6 +5,7 @@ import 'feature_pages.dart';
 import 'offline_store.dart';
 import 'google_calendar_settings_page.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'update_service.dart';
 
 const wood = Color(0xFF382318), timber = Color(0xFF654329), parchment = Color(0xFFE8D4AA);
 const paper = Color(0xFFF2E4C3), ink = Color(0xFF392719), brass = Color(0xFFB18A4E);
@@ -52,7 +53,7 @@ class FamilyGuildApp extends StatelessWidget {
         labelStyle: TextStyle(color: ink),
       ),
     ),
-    home: supabaseUrl.isEmpty || supabaseAnonKey.isEmpty ? const ConfigurationPage() : const AuthGate(),
+    home: AppUpdateChecker(child: supabaseUrl.isEmpty || supabaseAnonKey.isEmpty ? const ConfigurationPage() : const AuthGate()),
   );
 }
 
@@ -538,6 +539,11 @@ class _GuildHallPageState extends State<GuildHallPage> {
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GoogleCalendarSettingsPage())),
           icon: const Icon(Icons.calendar_month), label: const Text('MANAGE GOOGLE CALENDAR CONNECTIONS')),
       ])),
+      const SizedBox(height: 8),
+      Center(child: TextButton.icon(
+        onPressed: () => AppUpdateService.check(context, manual: true),
+        icon: const Icon(Icons.system_update, color: parchment),
+        label: const Text('CHECK FOR APP UPDATES', style: TextStyle(color: parchment)))),
       const SizedBox(height: 12),
       Center(child: TextButton.icon(
         onPressed: () => Supabase.instance.client.auth.signOut(),
