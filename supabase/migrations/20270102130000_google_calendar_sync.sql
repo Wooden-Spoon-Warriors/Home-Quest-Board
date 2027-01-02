@@ -6,6 +6,7 @@ create table if not exists public.family_google_calendar_state (
   calendar_id text,
   calendar_name text not null default 'The Family Guild',
   calendar_owner_user_id uuid references auth.users(id) on delete set null,
+  calendar_owner_google_email text,
   sync_token text,
   last_synced_at timestamptz,
   sync_lock_until timestamptz,
