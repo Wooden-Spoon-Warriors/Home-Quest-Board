@@ -498,6 +498,7 @@ class _GuildHallPageState extends State<GuildHallPage> {
       GuildHallDashboard(
         key: _dashboardKey,
         onOpenChronicle: () => _openSection(sections[0]),
+        onOpenQuests: () => _openSection(sections[3]),
         onOpenKitchen: () => _openSection(sections[1]),
         onOpenAdventures: () => _openSection(sections[5]),
       ),
