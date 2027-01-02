@@ -497,6 +497,10 @@ class _SectionPageState extends State<SectionPage> {
         });
       }
       for (final meal in rows.where((meal) => meal['recipe_id']?.toString() == recipeId)) {
+        if (meal['meal_name']?.toString() != v[fields[0]]) {
+          await mutateOfflineAware('meal_plans', 'update',
+            data: {'meal_name': v[fields[0]]}, base: meal);
+        }
         await refreshGeneratedShopping(meal['id'].toString(), recipeId);
       }
       await load();
