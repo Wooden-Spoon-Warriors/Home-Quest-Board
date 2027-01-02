@@ -6,9 +6,8 @@ The integration uses one dedicated secondary Google Calendar for the family. It 
 
 The Android OAuth client is registered against package `com.example.family_guild` and the permanent release signing SHA-1. The Web OAuth client ID is used by `google_sign_in` as the Android server client ID. Its client secret must never be placed in Flutter, GitHub, or the APK.
 
-In Google Auth Platform → Data Access, ensure these scopes are listed:
+In Google Auth Platform → Data Access, ensure these scopes are listed (remove the broader `calendar.events` scope if it is no longer used elsewhere):
 
-- `https://www.googleapis.com/auth/calendar.events`
 - `https://www.googleapis.com/auth/calendar.app.created`
 - `https://www.googleapis.com/auth/calendar.freebusy`
 - `https://www.googleapis.com/auth/userinfo.email`
