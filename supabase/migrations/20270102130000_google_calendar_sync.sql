@@ -25,6 +25,9 @@ alter table public.family_events
   add column if not exists google_synced_at timestamptz,
   add column if not exists google_sync_error text;
 
+create index if not exists family_events_google_event_idx
+  on public.family_events(family_id, google_event_id) where google_event_id is not null;
+
 create table if not exists public.google_calendar_event_tombstones (
   id bigint generated always as identity primary key,
   family_id uuid not null references public.families(id) on delete cascade,
@@ -46,6 +49,9 @@ create table if not exists public.google_calendar_sync_conflicts (
   resolved_at timestamptz,
   resolution text
 );
+
+create index if not exists google_calendar_sync_conflicts_unresolved_idx
+  on public.google_calendar_sync_conflicts(family_id, detected_at) where resolved_at is null;
 
 alter table public.family_google_calendar_state enable row level security;
 alter table public.google_calendar_event_tombstones enable row level security;
