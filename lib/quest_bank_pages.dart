@@ -222,7 +222,7 @@ class _QuestBankPageState extends State<QuestBankPage> with SingleTickerProvider
         if(!OfflineStore.instance.isNetworkFailure(e))rethrow;
         await OfflineStore.instance.queueMutation(userId:currentUser,familyId:familyId!,
           table:'quests',operation:'update',id:q['id'].toString(),
-          data:{...q,'status':'cancelled'},base:q);
+          data:{'status':'cancelled'},base:q);
         message('Quest cancellation saved on this device. It will sync when online.');
       }
       await load();
