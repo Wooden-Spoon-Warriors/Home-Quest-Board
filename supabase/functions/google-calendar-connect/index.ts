@@ -80,7 +80,11 @@ Deno.serve(async (req: Request) => {
         .select("calendar_id, calendar_name, last_synced_at")
         .eq("family_id", familyId).maybeSingle();
       if (calendarError) throw calendarError;
-      return json({ connected: !!data, connection: data ?? null, calendar: calendar ?? null });
+      const { data: conflicts, error: conflictError } = await admin.from("google_calendar_sync_conflicts")
+        .select("id, family_event_id, local_snapshot, google_snapshot, detected_at")
+        .eq("family_id", familyId).is("resolved_at", null).order("detected_at");
+      if (conflictError) throw conflictError;
+      return json({ connected: !!data, connection: data ?? null, calendar: calendar ?? null, conflicts: conflicts ?? [] });
     }
 
     const { data: existing, error: existingError } = await admin.from("google_calendar_connections")
