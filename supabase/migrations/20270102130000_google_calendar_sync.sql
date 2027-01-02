@@ -33,6 +33,7 @@ create table if not exists public.google_calendar_event_tombstones (
   family_id uuid not null references public.families(id) on delete cascade,
   family_event_id uuid not null,
   google_event_id text,
+  local_snapshot jsonb not null,
   created_at timestamptz not null default now()
 );
 
@@ -78,8 +79,8 @@ as $$
 begin
   if old.google_event_id is not null then
     insert into public.google_calendar_event_tombstones
-      (family_id, family_event_id, google_event_id)
-    values (old.family_id, old.id, old.google_event_id);
+      (family_id, family_event_id, google_event_id, local_snapshot)
+    values (old.family_id, old.id, old.google_event_id, to_jsonb(old));
   end if;
   return old;
 end;
