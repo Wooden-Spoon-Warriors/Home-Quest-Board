@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Encrypted, family-scoped cache for the last successfully loaded server data.
-/// Each installation keeps its own cache; it is never shared between devices.
+/// Encrypted, family-scoped cache and durable mutation outbox.
+/// Only ordinary table CRUD is queued. Privileged RPCs (gold/rewards) stay online.
 class OfflineStore {
   OfflineStore._();
   static final OfflineStore instance = OfflineStore._();
@@ -11,29 +13,36 @@ class OfflineStore {
   static const FlutterSecureStorage _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
+  bool _syncing = false;
 
   String _prefix(String userId, String familyId) =>
       'family_guild.$userId.$familyId';
-
   String _familyKey(String userId) => 'family_guild.$userId.family_id';
+  String _tableKey(String userId, String familyId, String table) =>
+      '${_prefix(userId, familyId)}.$table';
+  String _queueKey(String userId, String familyId) =>
+      '${_prefix(userId, familyId)}.outbox';
+
+  String newId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
 
   Future<void> saveFamilyId(String userId, String familyId) =>
       _storage.write(key: _familyKey(userId), value: familyId);
-
   Future<String?> readFamilyId(String userId) =>
       _storage.read(key: _familyKey(userId));
-
-  String _tableKey(String userId, String familyId, String table) =>
-      '${_prefix(userId, familyId)}.$table';
 
   Future<void> saveRows(String userId, String familyId, String table,
       List<Map<String, dynamic>> rows) async {
     final key = _tableKey(userId, familyId, table);
     await _storage.write(key: key, value: jsonEncode(rows));
-    await _storage.write(
-      key: '$key.saved_at',
-      value: DateTime.now().millisecondsSinceEpoch.toString(),
-    );
+    await _storage.write(key: '$key.saved_at',
+        value: DateTime.now().millisecondsSinceEpoch.toString());
   }
 
   Future<List<Map<String, dynamic>>?> readRows(
@@ -43,9 +52,7 @@ class OfflineStore {
     if (raw == null) return null;
     try {
       final decoded = jsonDecode(raw) as List<dynamic>;
-      return decoded
-          .map((row) => Map<String, dynamic>.from(row as Map))
-          .toList();
+      return decoded.map((row) => Map<String, dynamic>.from(row as Map)).toList();
     } catch (_) {
       await _storage.delete(key: key);
       return null;
@@ -54,13 +61,125 @@ class OfflineStore {
 
   Future<DateTime?> lastSavedAt(
       String userId, String familyId, String table) async {
-    final value = await _storage.read(
-      key: '${_tableKey(userId, familyId, table)}.saved_at',
-    );
+    final value = await _storage.read(key: '${_tableKey(userId, familyId, table)}.saved_at');
     final milliseconds = int.tryParse(value ?? '');
-    return milliseconds == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(milliseconds);
+    return milliseconds == null ? null : DateTime.fromMillisecondsSinceEpoch(milliseconds);
+  }
+
+  Future<List<Map<String, dynamic>>> _readQueue(String userId, String familyId) async {
+    final raw = await _storage.read(key: _queueKey(userId, familyId));
+    if (raw == null) return [];
+    try {
+      return (jsonDecode(raw) as List)
+          .map((item) => Map<String, dynamic>.from(item as Map)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _writeQueue(String userId, String familyId,
+      List<Map<String, dynamic>> queue) =>
+      _storage.write(key: _queueKey(userId, familyId), value: jsonEncode(queue));
+
+  Future<int> pendingCount(String userId, String familyId) async =>
+      (await _readQueue(userId, familyId))
+          .where((item) => item['status'] != 'synced').length;
+
+  Future<void> queueMutation({
+    required String userId,
+    required String familyId,
+    required String table,
+    required String operation,
+    required String id,
+    Map<String, dynamic>? data,
+    Map<String, dynamic>? base,
+  }) async {
+    final queue = await _readQueue(userId, familyId);
+    // Coalesce repeated edits to a locally-created row into its original insert.
+    final existingInsert = queue.where((item) =>
+        item['id'] == id && item['table'] == table && item['operation'] == 'insert' &&
+        item['status'] == 'pending').toList();
+    if (existingInsert.isNotEmpty && operation == 'update') {
+      existingInsert.last['data'] = data;
+      await _writeQueue(userId, familyId, queue);
+    } else if (existingInsert.isNotEmpty && operation == 'delete') {
+      queue.removeWhere((item) => item['id'] == id && item['table'] == table);
+      await _writeQueue(userId, familyId, queue);
+    } else {
+      queue.add({
+        'queue_id': newId(), 'table': table, 'operation': operation, 'id': id,
+        'data': data, 'base': base, 'status': 'pending',
+        'queued_at': DateTime.now().toUtc().toIso8601String(),
+      });
+      await _writeQueue(userId, familyId, queue);
+    }
+    final cached = await readRows(userId, familyId, table);
+    if (cached != null) {
+      cached.removeWhere((row) => row['id']?.toString() == id);
+      if (operation != 'delete' && data != null) cached.add(data);
+      await saveRows(userId, familyId, table, cached);
+    }
+  }
+
+  bool _same(Map<String, dynamic> a, Map<String, dynamic> b) {
+    String canonical(Map<String, dynamic> value) {
+      final keys = value.keys.toList()..sort();
+      return jsonEncode({for (final key in keys) key: value[key]});
+    }
+    return canonical(a) == canonical(b);
+  }
+
+  /// Replays queued CRUD in order. Updates/deletes are applied only if the
+  /// server row still matches the version originally edited; otherwise flagged.
+  Future<void> syncPending(String userId, String familyId) async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final client = Supabase.instance.client;
+      final queue = await _readQueue(userId, familyId);
+      var changed = false;
+      for (final item in queue) {
+        if (item['status'] != 'pending') continue;
+        final table = item['table'].toString();
+        final operation = item['operation'].toString();
+        final id = item['id'].toString();
+        try {
+          if (operation == 'insert') {
+            final existing = await client.from(table).select().eq('id', id).maybeSingle();
+            if (existing == null) {
+              await client.from(table).insert(Map<String, dynamic>.from(item['data'] as Map));
+            }
+          } else {
+            final remote = await client.from(table).select().eq('id', id).maybeSingle();
+            final base = Map<String, dynamic>.from(item['base'] as Map? ?? {});
+            if (remote == null || !_same(Map<String, dynamic>.from(remote), base)) {
+              item['status'] = 'conflict';
+              item['conflict_at'] = DateTime.now().toUtc().toIso8601String();
+              changed = true;
+              continue;
+            }
+            if (operation == 'update') {
+              await client.from(table).update(Map<String, dynamic>.from(item['data'] as Map)).eq('id', id);
+            } else if (operation == 'delete') {
+              await client.from(table).delete().eq('id', id);
+            }
+          }
+          item['status'] = 'synced';
+          item['synced_at'] = DateTime.now().toUtc().toIso8601String();
+          changed = true;
+        } catch (_) {
+          // A network/server error leaves this item pending and stops replay;
+          // never skip ahead and reorder dependent mutations.
+          break;
+        }
+      }
+      if (changed) {
+        queue.removeWhere((item) => item['status'] == 'synced');
+        await _writeQueue(userId, familyId, queue);
+      }
+    } finally {
+      _syncing = false;
+    }
   }
 
   Future<void> clearFamily(String userId, String familyId) async {
