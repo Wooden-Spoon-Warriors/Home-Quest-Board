@@ -32,6 +32,19 @@ async function encryptToken(token: string) {
   return { ciphertext: base64(new Uint8Array(encrypted)), iv: base64(iv) };
 }
 
+
+async function decryptToken(ciphertext: string, iv: string): Promise<string> {
+  const rawKey = fromBase64(Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY") ?? "");
+  if (rawKey.length !== 32) throw new Error("Google token encryption is not configured correctly.");
+  const key = await crypto.subtle.importKey("raw", toArrayBuffer(rawKey), "AES-GCM", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: toArrayBuffer(fromBase64(iv)) },
+    key,
+    toArrayBuffer(fromBase64(ciphertext)),
+  );
+  return new TextDecoder().decode(plain);
+}
+
 async function getVerifiedGoogleEmail(accessToken: string): Promise<string> {
   const response = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -152,11 +165,30 @@ Deno.serve(async (req: Request) => {
 
     const refreshToken = tokens.refresh_token as string | undefined;
     if (!refreshToken && (!existing?.refresh_token_ciphertext || existing.google_email !== googleEmail)) {
-      return json({ error: "Google did not issue a refresh token for this account. Disconnect The Family Guild in Google Account permissions, then reconnect and try again." }, 400);
+      return json({ error: "Google did not issue a refresh token for this account. Remove The Family Guild from Google Account permissions, then reconnect and try again." }, 400);
     }
-    const encrypted = refreshToken ? await encryptToken(refreshToken) : {
-      ciphertext: existing!.refresh_token_ciphertext, iv: existing!.refresh_token_iv,
-    };
+    const refreshTokenToStore = refreshToken ?? await decryptToken(
+      existing!.refresh_token_ciphertext, existing!.refresh_token_iv);
+    const refreshProbe = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: clientId, client_secret: clientSecret,
+        refresh_token: refreshTokenToStore, grant_type: "refresh_token",
+      }),
+    });
+    const refreshTokens = await refreshProbe.json();
+    if (!refreshProbe.ok || !refreshTokens.access_token) {
+      return json({ error: "Google could not verify the long-lived calendar permission. Remove The Family Guild from Google Account permissions, then reconnect." }, 403);
+    }
+    const refreshedScopeResponse = await fetch(
+      "https://oauth2.googleapis.com/tokeninfo?access_token=" + encodeURIComponent(String(refreshTokens.access_token)));
+    const refreshedScopeInfo = await refreshedScopeResponse.json();
+    const refreshedScopes = String(refreshedScopeInfo.scope ?? "").split(/\s+/);
+    if (!refreshedScopeResponse.ok || !refreshedScopes.includes("https://www.googleapis.com/auth/calendar.app.created")) {
+      return json({ error: "Google granted the new permission only to a short-lived session. Remove The Family Guild from Google Account permissions, then reconnect to renew its long-lived access." }, 403);
+    }
+    const encrypted = await encryptToken(refreshTokenToStore);
     const { error: saveError } = await admin.from("google_calendar_connections").upsert({
       family_id: familyId, user_id: user.id, google_email: googleEmail,
       calendar_id: null,
