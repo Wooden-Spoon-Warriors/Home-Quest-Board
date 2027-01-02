@@ -27,13 +27,26 @@ async function encryptToken(token: string) {
   return { ciphertext: base64(new Uint8Array(encrypted)), iv: base64(iv) };
 }
 
+async function getVerifiedGoogleEmail(accessToken: string): Promise<string> {
+  const response = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) throw new Error("Google account identity could not be verified.");
+  const profile = await response.json();
+  const email = String(profile.email ?? "").trim().toLowerCase();
+  if (!email || profile.verified_email !== true) {
+    throw new Error("Google did not return a verified account email.");
+  }
+  return email;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed." }, 405);
 
   try {
     const authHeader = req.headers.get("Authorization") ?? "";
-    const jwt = authHeader.replace(/^Bearer\s+/i, "");
+    const jwt = authHeader.replace(/^Bearer\\s+/i, "");
     if (!jwt) return json({ error: "Sign in to The Family Guild first." }, 401);
 
     const url = Deno.env.get("SUPABASE_URL")!;
@@ -62,23 +75,27 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: existing, error: existingError } = await admin.from("google_calendar_connections")
-      .select("refresh_token_ciphertext, refresh_token_iv")
+      .select("google_email, refresh_token_ciphertext, refresh_token_iv")
       .eq("family_id", familyId).eq("user_id", user.id).maybeSingle();
     if (existingError) throw existingError;
 
     if (action === "disconnect") {
       if (existing?.refresh_token_ciphertext) {
         const keyRaw = fromBase64(Deno.env.get("GOOGLE_TOKEN_ENCRYPTION_KEY") ?? "");
+        if (keyRaw.length !== 32) throw new Error("Google token encryption is not configured correctly.");
         const key = await crypto.subtle.importKey("raw", keyRaw, "AES-GCM", false, ["decrypt"]);
         const plain = await crypto.subtle.decrypt(
           { name: "AES-GCM", iv: fromBase64(existing.refresh_token_iv) },
           key, fromBase64(existing.refresh_token_ciphertext),
         );
         const token = new TextDecoder().decode(plain);
-        await fetch("https://oauth2.googleapis.com/revoke", {
+        const revokeResponse = await fetch("https://oauth2.googleapis.com/revoke", {
           method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token }),
         });
+        if (!revokeResponse.ok) {
+          return json({ error: "Google could not revoke access. The connection has been kept; please try again." }, 502);
+        }
       }
       const { error } = await admin.from("google_calendar_connections")
         .delete().eq("family_id", familyId).eq("user_id", user.id);
@@ -88,10 +105,7 @@ Deno.serve(async (req: Request) => {
 
     if (action !== "connect") return json({ error: "Unknown action." }, 400);
     const code = String(body.server_auth_code ?? "");
-    const googleEmail = String(body.google_email ?? "").trim().toLowerCase();
-    if (!code || !googleEmail || !googleEmail.includes("@")) {
-      return json({ error: "Google did not return a usable account and authorisation code." }, 400);
-    }
+    if (!code) return json({ error: "Google did not return an authorisation code." }, 400);
 
     const clientId = Deno.env.get("GOOGLE_WEB_CLIENT_ID") ?? "";
     const clientSecret = Deno.env.get("GOOGLE_WEB_CLIENT_SECRET") ?? "";
@@ -111,9 +125,13 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Google could not complete authorisation. Disconnect the account in Google permissions and try again." }, 400);
     }
 
+    const accessToken = String(tokens.access_token ?? "");
+    if (!accessToken) return json({ error: "Google did not return an access token." }, 400);
+    const googleEmail = await getVerifiedGoogleEmail(accessToken);
+
     const refreshToken = tokens.refresh_token as string | undefined;
-    if (!refreshToken && !existing?.refresh_token_ciphertext) {
-      return json({ error: "Google did not issue a refresh token. Disconnect The Family Guild in your Google Account permissions, then try connecting again." }, 400);
+    if (!refreshToken && (!existing?.refresh_token_ciphertext || existing.google_email !== googleEmail)) {
+      return json({ error: "Google did not issue a refresh token for this account. Disconnect The Family Guild in Google Account permissions, then reconnect and try again." }, 400);
     }
     const encrypted = refreshToken ? await encryptToken(refreshToken) : {
       ciphertext: existing.refresh_token_ciphertext, iv: existing.refresh_token_iv,
