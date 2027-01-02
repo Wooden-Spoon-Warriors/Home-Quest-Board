@@ -94,7 +94,7 @@ function eventPayload(row: Record<string, any>) {
   }
   return payload;
 }
-function localEventFromGoogle(event: any, familyId: string) {
+function localEventFromGoogle(event: any, familyId: string, createdBy: string) {
   const allDay = !!event.start?.date;
   const start = googleDate(event.start, allDay);
   const end = googleDate(event.end, allDay);
@@ -105,6 +105,7 @@ function localEventFromGoogle(event: any, familyId: string) {
   return {
     id: props.familyGuildEventId || crypto.randomUUID(),
     family_id: familyId,
+    created_by: createdBy,
     title: String(event.summary ?? "(No title)"),
     starts_at: startDate.toISOString(),
     ends_at: endDate.toISOString(),
@@ -224,7 +225,7 @@ async function syncFamily(admin: any, familyId: string) {
         }
         continue;
       }
-      const mapped = localEventFromGoogle(remote, familyId);
+      const mapped = localEventFromGoogle(remote, familyId, calendarOwner ?? accessTokens[0].userId);
       if (!mapped) continue;
       if (!existing) {
         const { error } = await admin.from("family_events").upsert(mapped, { onConflict: "id" });
@@ -401,7 +402,7 @@ async function resolveConflict(admin: any, familyId: string, conflictId: string,
     if (!remote || !remote.id || remote.status === "cancelled") {
       if (event) await admin.from("family_events").delete().eq("id", event.id);
     } else {
-      const mapped = localEventFromGoogle(remote, familyId);
+      const mapped = localEventFromGoogle(remote, familyId, state.calendar_owner_user_id);
       if (!mapped) throw new Error("The Google version of this event cannot be imported.");
       if (event) {
         const { id, family_id, ...fields } = mapped;
