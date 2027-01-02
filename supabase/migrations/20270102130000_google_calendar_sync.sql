@@ -65,6 +65,10 @@ revoke all on table public.google_calendar_sync_conflicts from anon, authenticat
 grant all on table public.family_google_calendar_state to service_role;
 grant all on table public.google_calendar_event_tombstones to service_role;
 grant all on table public.google_calendar_sync_conflicts to service_role;
+
+-- The sync Edge Function uses the service role to read and maintain family events.
+grant select, insert, update, delete on table public.family_events to service_role;
+grant select on table public.family_members to service_role;
 grant usage, select on sequence public.google_calendar_event_tombstones_id_seq to service_role;
 
 create schema if not exists family_guild_private;

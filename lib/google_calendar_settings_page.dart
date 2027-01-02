@@ -9,6 +9,41 @@ const _calendarScopes = <String>[
   'https://www.googleapis.com/auth/userinfo.email',
 ];
 
+String _formatErrorValue(Object? value) {
+  if (value == null) return 'An unspecified error occurred.';
+  if (value is Map) {
+    for (final key in ['message', 'error_description', 'error', 'details', 'hint']) {
+      final nested = value[key];
+      if (nested != null && nested != value) {
+        final message = _formatErrorValue(nested);
+        if (message.isNotEmpty && message != 'An unspecified error occurred.') {
+          return message;
+        }
+      }
+    }
+    return value.entries
+        .map((entry) => '${entry.key}: ${_formatErrorValue(entry.value)}')
+        .join('; ');
+  }
+  if (value is List) {
+    return value.map(_formatErrorValue).join('; ');
+  }
+  final message = value.toString();
+  return message == '[object Object]'
+      ? 'The server returned an error without a readable message.'
+      : message;
+}
+
+String _describeError(Object error) {
+  try {
+    final dynamic details = (error as dynamic).details;
+    if (details != null) return _formatErrorValue(details);
+  } catch (_) {
+    // The error does not expose structured details.
+  }
+  return _formatErrorValue(error);
+}
+
 class GoogleCalendarSettingsPage extends StatefulWidget {
   const GoogleCalendarSettingsPage({super.key});
   @override
@@ -46,7 +81,7 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         _loading = false;
       });
     } catch (e) {
-      if (mounted) setState(() { _loading = false; _error = 'Could not check Google Calendar connection: $e'; });
+      if (mounted) setState(() { _loading = false; _error = 'Could not check Google Calendar connection: ${_describeError(e)}'; });
     }
   }
 
@@ -67,7 +102,7 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         },
       );
       final data = Map<String, dynamic>.from(result.data as Map);
-      if (data['connected'] != true) throw Exception(data['error'] ?? 'Google Calendar connection was not saved.');
+      if (data['connected'] != true) throw Exception(_formatErrorValue(data['error'] ?? 'Google Calendar connection was not saved.'));
       if (mounted) setState(() { _connected = true; _email = data['google_email']?.toString(); });
     } catch (e) {
       if (mounted) setState(() => _error = 'Connection failed: $e');
@@ -83,9 +118,9 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         'google-calendar-sync', body: {'action': 'sync'});
       final data = Map<String, dynamic>.from(response.data as Map);
       final results = (data['results'] as List? ?? []).cast<Map>();
-      if (results.isEmpty) throw Exception(data['error'] ?? 'No calendar sync result was returned.');
+      if (results.isEmpty) throw Exception(_formatErrorValue(data['error'] ?? 'No calendar sync result was returned.'));
       final result = Map<String, dynamic>.from(results.first);
-      if (result['error'] != null) throw Exception(result['error']);
+      if (result['error'] != null) throw Exception(_formatErrorValue(result['error']));
       if (result['skipped'] == true) {
         setState(() => _syncMessage = result['reason']?.toString() ?? 'Sync skipped.');
       } else {
