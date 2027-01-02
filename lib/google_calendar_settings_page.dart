@@ -19,6 +19,7 @@ class GoogleCalendarSettingsPage extends StatefulWidget {
 class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage> {
   bool _loading = true, _busy = false, _syncing = false, _connected = false;
   String? _email, _error, _syncMessage, _calendarId;
+  List<Map<String, dynamic>> _conflicts = [];
 
   @override
   void initState() {
@@ -41,6 +42,8 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
         _connected = data['connected'] == true;
         _email = connection['google_email']?.toString();
         _calendarId = calendar['calendar_id']?.toString();
+        _conflicts = (data['conflicts'] as List? ?? [])
+            .map((item) => Map<String, dynamic>.from(item as Map)).toList();
         _loading = false;
       });
     } catch (e) {
@@ -100,6 +103,22 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
       if (mounted) setState(() => _error = 'Calendar sync failed: $e');
     } finally {
       if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _resolveConflict(String id, String resolution) async {
+    setState(() { _busy = true; _error = null; });
+    try {
+      await Supabase.instance.client.functions.invoke('google-calendar-sync', body: {
+        'action': 'resolve', 'conflict_id': id, 'resolution': resolution,
+      });
+      await _loadStatus();
+      if (mounted) setState(() => _syncMessage = resolution == 'keep_local'
+          ? 'Kept the Family Guild version.' : 'Kept the Google Calendar version.');
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not resolve conflict: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -168,6 +187,38 @@ class _GoogleCalendarSettingsPageState extends State<GoogleCalendarSettingsPage>
           const SizedBox(height: 8),
           const Text('SHARED CALENDAR ID', style: TextStyle(color: ink, fontWeight: FontWeight.bold, fontSize: 12)),
           SelectableText(_calendarId!, style: const TextStyle(color: ink, fontSize: 11)),
+        ],
+
+        if (_conflicts.isNotEmpty) ...[
+          const Divider(color: brass, height: 22),
+          Text('EVENT CONFLICTS (${_conflicts.length})', style: const TextStyle(color: Color(0xFF8B1E16), fontWeight: FontWeight.bold)),
+          const Text('Both calendars changed these events. Choose which version to keep.', style: TextStyle(color: ink, fontSize: 12)),
+          for (final conflict in _conflicts) ...[
+            const SizedBox(height: 8),
+            Builder(builder: (context) {
+              final local = Map<String, dynamic>.from(conflict['local_snapshot'] as Map? ?? {});
+              final remote = Map<String, dynamic>.from(conflict['google_snapshot'] as Map? ?? {});
+              final title = local['title']?.toString() ?? remote['summary']?.toString() ?? 'Calendar event';
+              final remoteStart = remote['start'] is Map
+                  ? (remote['start']['dateTime'] ?? remote['start']['date'] ?? 'Deleted') : 'Deleted';
+              return Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(color: paper, border: Border.all(color: brass)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text(title, style: const TextStyle(color: ink, fontWeight: FontWeight.bold)),
+                  Text('Family Guild: ${local['starts_at'] ?? 'Deleted'}', style: const TextStyle(color: ink, fontSize: 11)),
+                  Text('Google: $remoteStart', style: const TextStyle(color: ink, fontSize: 11)),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 6, children: [
+                    TextButton(onPressed: _busy ? null : () => _resolveConflict(conflict['id'].toString(), 'keep_local'),
+                      child: const Text('KEEP FAMILY GUILD')),
+                    TextButton(onPressed: _busy ? null : () => _resolveConflict(conflict['id'].toString(), 'use_google'),
+                      child: const Text('KEEP GOOGLE')),
+                  ]),
+                ]),
+              );
+            }),
+          ],
         ],
         if (_error != null) Padding(padding: const EdgeInsets.only(top: 10),
           child: Text(_error!, style: const TextStyle(color: Color(0xFF8B1E16), fontSize: 12))),
