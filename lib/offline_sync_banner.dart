@@ -17,6 +17,8 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
   Timer? _timer;
   int _pending = 0;
   int _conflicts = 0;
+  int _errors = 0;
+  List<Map<String, dynamic>> _issues = [];
 
   @override
   void initState() {
@@ -34,12 +36,23 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
   }
 
   Future<void> _refresh() async {
-    final summary = await OfflineStore.instance.queueSummary(widget.userId, widget.familyId);
+    final store = OfflineStore.instance;
+    final summary = await store.queueSummary(widget.userId, widget.familyId);
+    final issues = await store.queueIssues(widget.userId, widget.familyId);
     if (!mounted) return;
     setState(() {
       _pending = summary['pending'] ?? 0;
       _conflicts = summary['conflicts'] ?? 0;
+      _errors = summary['errors'] ?? 0;
+      _issues = issues;
     });
+  }
+
+  Future<void> _resolve(String queueId, {required bool keepLocal}) async {
+    await OfflineStore.instance.resolveIssue(
+      widget.userId, widget.familyId, queueId, keepLocal: keepLocal);
+    await OfflineStore.instance.syncPending(widget.userId, widget.familyId);
+    await _refresh();
   }
 
   @override
@@ -50,8 +63,9 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final text = _conflicts > 0
-        ? '$_conflicts change(s) need review — another device changed the same information.'
+    final hasIssues = _conflicts + _errors > 0;
+    final text = hasIssues
+        ? '${_conflicts + _errors} change(s) need attention. Choose which version to keep below.'
         : _pending > 0
             ? '$_pending change(s) waiting to sync when internet returns.'
             : 'All changes synced. Your latest data is saved on this device.';
@@ -64,12 +78,33 @@ class _OfflineSyncBannerState extends State<OfflineSyncBanner> {
           color: const Color(0xFFE9D9B5),
           border: Border.all(color: const Color(0xFF80613A)),
         ),
-        child: Row(children: [
-          Icon(_conflicts > 0 ? Icons.warning_amber : _pending > 0 ? Icons.sync : Icons.cloud_done,
-              color: const Color(0xFF60452B), size: 19),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text,
-              style: const TextStyle(color: Color(0xFF39291D), fontSize: 12))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(hasIssues ? Icons.warning_amber : _pending > 0 ? Icons.sync : Icons.cloud_done,
+                color: const Color(0xFF60452B), size: 19),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text,
+                style: const TextStyle(color: Color(0xFF39291D), fontSize: 12))),
+          ]),
+          for (final issue in _issues) Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                '${issue['table']} • ${issue['operation']} • ${issue['status'] == 'error' ? (issue['error'] ?? 'Server rejected this change') : 'Changed elsewhere'}',
+                style: const TextStyle(color: Color(0xFF39291D), fontSize: 11),
+              ),
+              Wrap(spacing: 8, children: [
+                TextButton(
+                  onPressed: () => _resolve(issue['queue_id'].toString(), keepLocal: true),
+                  child: const Text('KEEP MY VERSION'),
+                ),
+                TextButton(
+                  onPressed: () => _resolve(issue['queue_id'].toString(), keepLocal: false),
+                  child: const Text('USE SERVER VERSION'),
+                ),
+              ]),
+            ]),
+          ),
         ]),
       ),
     );
