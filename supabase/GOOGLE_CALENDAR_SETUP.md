@@ -46,7 +46,7 @@ Deploy `google-calendar-sync` with **JWT verification disabled**. The function v
 3. In Google Calendar on the web, open Settings for that calendar and share it with the other parent's Google email address. Grant permission to make changes to events.
 4. The other parent connects their own Google account in their Family Guild login.
 
-The calendar ID is displayed in Family Guild settings. Do not share it publicly. The app uses the owner's authorised connection for event synchronisation; the second parent connection is retained for the separate availability feature.
+The calendar ID is displayed in Family Guild settings. Do not share it publicly. The app uses the owner's authorised connection for event synchronisation; keep that Google account connected. If it is disconnected, event sync pauses until that parent reconnects. The second parent's connection is retained for the separate availability feature.
 
 ## Automatic synchronisation while the app is open
 
