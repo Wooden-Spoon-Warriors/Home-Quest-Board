@@ -84,14 +84,19 @@ class _FamilyGateState extends State<FamilyGate> {
           .select('family_id, display_name, role')
           .eq('user_id', user.id).limit(1);
       if (rows.isNotEmpty) {
-        await OfflineStore.instance.saveFamilyId(user.id, rows.first['family_id'].toString());
+        final familyId = rows.first['family_id'].toString();
+        await OfflineStore.instance.saveFamilyId(user.id, familyId);
+        await OfflineStore.instance.saveRows(user.id, familyId, 'family_members',
+            List<Map<String, dynamic>>.from(rows));
       }
       return List<Map<String, dynamic>>.from(rows);
     } catch (e) {
       if (!OfflineStore.instance.isNetworkFailure(e)) rethrow;
       final id = await OfflineStore.instance.readFamilyId(user.id);
       if (id == null) rethrow;
-      return [{'family_id': id, 'display_name': 'Family member', 'role': 'parent'}];
+      final cached = await OfflineStore.instance.readRows(user.id, id, 'family_members');
+      if (cached != null && cached.isNotEmpty) return cached;
+      return [{'family_id': id, 'display_name': 'Family member', 'role': 'offline'}];
     }
   }
   @override
