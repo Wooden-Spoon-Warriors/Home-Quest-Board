@@ -84,7 +84,20 @@ class _ChroniclePageState extends State<ChroniclePage> {
 
   Future<void> _refreshAll() async {
     try {
-      await client.functions.invoke('google-calendar-sync', body: {'action': 'sync'});
+      final response = await client.functions.invoke(
+        'google-calendar-sync', body: {'action': 'sync'});
+      final data = Map<String, dynamic>.from(response.data as Map);
+      final results = (data['results'] as List? ?? []).cast<Map>();
+      if (results.isNotEmpty) {
+        final result = Map<String, dynamic>.from(results.first);
+        if (result['error'] != null) {
+          _message('Google Calendar sync failed: ${result['error']}');
+        } else if (result['skipped'] == true) {
+          _message(result['reason']?.toString() ?? 'Google Calendar sync skipped.');
+        } else if ((result['conflicts'] ?? 0) > 0) {
+          _message('Sync complete. ${result['conflicts']} event conflict(s) need review in Google Calendar settings.');
+        }
+      }
     } catch (e) {
       _message('Google Calendar sync could not complete: $e');
     }
