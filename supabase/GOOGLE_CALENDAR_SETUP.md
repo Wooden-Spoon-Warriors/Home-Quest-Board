@@ -6,7 +6,7 @@ The first Google Calendar integration stage adds a secure per-parent account con
 
 The Android OAuth client is registered against package `com.example.family_guild` and the permanent release signing SHA-1. Its client ID is not embedded in the app.
 
-The Web OAuth client ID is used by `google_sign_in` as the Android server client ID. Its client secret must never be placed in Flutter, GitHub, or the APK.
+The Web OAuth client ID is used by `google_sign_in` as the Android server client ID. Its client secret must never be placed in Flutter, GitHub, or the APK. Add the `userinfo.email` scope to the Google Auth Platform Data Access configuration as well as the two Calendar scopes.
 
 ## Supabase Edge Function secrets
 
@@ -30,7 +30,8 @@ Supabase supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROL
 ## Security model
 
 - The app sends a one-time server authorisation code to the authenticated Edge Function.
-- The Edge Function exchanges it using the Web client secret.
+- The Edge Function exchanges it using the Web client secret, then asks Google for the verified account email using the returned access token.
+- The email supplied by the app is not trusted or used.
 - Only the encrypted refresh token is stored in the database.
 - The connection table has no client read/write grants; only the service role can access it.
 - Status responses expose only the connected Google email and calendar metadata.
